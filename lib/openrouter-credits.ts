@@ -53,11 +53,20 @@ function parseCreditsPayload(json: unknown): OpenRouterCreditsSnapshot | null {
   return null;
 }
 
+const CREDITS_CACHE_TTL_MS = 60_000;
+
+let creditsCache: {
+  key: string;
+  fetchedAt: number;
+  snapshot: OpenRouterCreditsSnapshot;
+} | null = null;
+
 /**
  * Fetches OpenRouter account credits (GET …/credits). Uses the same API key as chat.
  */
 export async function fetchOpenRouterCredits(
   cfg: ResolvedLlmConfig,
+  options?: { fresh?: boolean },
 ): Promise<OpenRouterCreditsSnapshot> {
   if (cfg.provider !== "openrouter") {
     throw new Error("OpenRouter is not the active provider");
@@ -65,6 +74,16 @@ export async function fetchOpenRouterCredits(
   const key = cfg.openrouterApiKey?.trim();
   if (!key) {
     throw new Error("No OpenRouter API key configured");
+  }
+
+  const now = Date.now();
+  if (
+    !options?.fresh &&
+    creditsCache &&
+    creditsCache.key === key &&
+    now - creditsCache.fetchedAt < CREDITS_CACHE_TTL_MS
+  ) {
+    return creditsCache.snapshot;
   }
 
   const base = cfg.openrouterBaseUrl.replace(/\/$/, "");
@@ -109,5 +128,7 @@ export async function fetchOpenRouterCredits(
   if (!parsed) {
     throw new Error("Unexpected credits response from OpenRouter");
   }
+
+  creditsCache = { key, fetchedAt: now, snapshot: parsed };
   return parsed;
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import type { OpenclawExportStreamEvent } from "@/lib/openclaw-export-stream";
-import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths";
+import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths-constants";
 
 const STORAGE_PREFIX = "openclawPanel:";
 

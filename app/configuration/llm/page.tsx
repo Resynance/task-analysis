@@ -26,6 +26,8 @@ export default async function LlmSettingsPage() {
     openrouterModel: fullEnv.openrouterModel,
     lmstudioBaseUrl: fullEnv.lmstudioBaseUrl,
     lmstudioModel: fullEnv.lmstudioModel,
+    lmstudioConcurrency: fullEnv.lmstudioConcurrency,
+    openrouterConcurrency: fullEnv.openrouterConcurrency,
     remoteApiBaseUrl: fullEnv.remoteApiBaseUrl,
     remoteApiModel: fullEnv.remoteApiModel,
     openrouterHttpReferer: fullEnv.openrouterHttpReferer,
@@ -41,6 +43,14 @@ export default async function LlmSettingsPage() {
     openrouterModel: row?.openrouterModel ?? "",
     lmstudioBaseUrl: row?.lmstudioBaseUrl ?? "",
     lmstudioModel: row?.lmstudioModel ?? "",
+    lmstudioConcurrency:
+      row?.lmstudioConcurrency != null
+        ? String(row.lmstudioConcurrency)
+        : String(fullEnv.lmstudioConcurrency),
+    openrouterConcurrency:
+      row?.openrouterConcurrency != null
+        ? String(row.openrouterConcurrency)
+        : String(fullEnv.openrouterConcurrency),
     remoteApiBaseUrl: row?.remoteApiBaseUrl ?? "",
     remoteApiModel: row?.remoteApiModel ?? "",
     openrouterHttpReferer: row?.openrouterHttpReferer ?? "",

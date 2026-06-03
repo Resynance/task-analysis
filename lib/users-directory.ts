@@ -1,178 +1,47 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { isValidAuthorDisplayName } from "@/lib/author-display";
+import { mergeDisplayNameByUserId } from "@/lib/display-name-by-user-id";
 import { getCreatedByIdFromExtra } from "@/lib/explore/creator-from-extra";
 import { fetchPromptLibraryMeta, type PromptLibraryMetaRow } from "@/lib/prompt-library-page";
 import { prismaPromptToPromptRow } from "@/lib/prompt-row-serialize";
 import type { PromptRow } from "@/components/prompt-dashboard";
+import {
+  parseFeedbackPromptQualityRating,
+  type FeedbackPromptQualityRating,
+} from "@/lib/feedback-prompt-quality-rating";
+import {
+  fleetJoinExportToDisplayNameByUserId,
+} from "@/lib/display-name-by-user-id";
+import { loadUsersWithJoinDatesExport } from "@/lib/users-with-join-dates-export";
+import {
+  canonicalKeyFromFeedbackSlice,
+  encodeUserKeyForPath,
+  filterUserDirectoryByNameOrEmail,
+  formatUserKey,
+  getDisplayNameForUserKey,
+  normalizeCanonicalUserKeyString,
+  parseUserKeyFromParam,
+  resolveDisplayName,
+  secondaryContactEmailLine,
+  type ParsedUserKey,
+  type UserDirectoryEntry,
+} from "@/lib/users-directory-keys";
 
-/**
- * Builds the **users directory**: aggregates prompts and feedback by stable author key (`id:…`,
- * `email:…`, `name:…` from import metadata) for `/users` and drill-down pages.
- */
-export type ParsedUserKey =
-  | { kind: "id"; value: string }
-  | { kind: "email"; value: string }
-  | { kind: "name"; value: string }
-  | { kind: "unknown"; value: "unknown" };
-
-export type UserDirectoryEntry = {
-  /** Stable key, e.g. `id:…`, `email:…`, `name:…` (not URL-encoded). */
-  key: string;
-  displayName: string;
-  /** Email from feedback rows for this user bucket, if any. */
-  contactEmail: string | null;
-  promptCount: number;
-  feedbackCount: number;
-};
-
-/**
- * Case-insensitive substring match on display name, contact email, or directory key
- * (`id:…`, `email:…`, `name:…`).
- */
-export function filterUserDirectoryByNameOrEmail(
-  entries: UserDirectoryEntry[],
-  query: string | undefined,
-): UserDirectoryEntry[] {
-  const q = query?.trim().toLowerCase();
-  if (!q) return entries;
-  return entries.filter((u) => {
-    if (u.displayName.toLowerCase().includes(q)) return true;
-    if (u.contactEmail?.toLowerCase().includes(q)) return true;
-    if (u.key.toLowerCase().includes(q)) return true;
-    return false;
-  });
-}
-
-/** Encode for use in `/users/[userKey]` (path segment). */
-export function encodeUserKeyForPath(key: string): string {
-  return encodeURIComponent(key);
-}
-
-export function parseUserKeyFromParam(param: string): ParsedUserKey | null {
-  const key = decodeURIComponent(param);
-  if (key === "unknown") return { kind: "unknown", value: "unknown" };
-  if (key.startsWith("id:")) {
-    const value = key.slice(3).trim();
-    return value ? { kind: "id", value } : null;
-  }
-  if (key.startsWith("email:")) {
-    const value = key.slice(6).trim();
-    return value ? { kind: "email", value } : null;
-  }
-  if (key.startsWith("name:")) {
-    const value = key.slice(5).trim();
-    return value ? { kind: "name", value } : null;
-  }
-  return null;
-}
-
-export function formatUserKey(parsed: ParsedUserKey): string {
-  if (parsed.kind === "unknown") return "unknown";
-  if (parsed.kind === "id") return `id:${parsed.value}`;
-  if (parsed.kind === "email") return `email:${parsed.value}`;
-  return `name:${parsed.value}`;
-}
-
-export function canonicalKeyFromFeedbackSlice(r: {
-  createdById: string | null;
-  createdByEmail: string | null;
-  createdByName: string | null;
-}): string {
-  const id = r.createdById?.trim();
-  if (id) return `id:${id.toLowerCase()}`;
-  const email = r.createdByEmail?.trim();
-  if (email) return `email:${email.toLowerCase()}`;
-  const name = r.createdByName?.trim();
-  if (name) return `name:${name.toLowerCase()}`;
-  return "unknown";
-}
-
-/**
- * Normalizes a stored or picked user key to the same shape as {@link canonicalKeyFromFeedbackSlice}
- * (trim, lowercase values, consistent prefixes). Case-insensitive `unknown` and `id:` / `email:` / `name:` prefixes.
- */
-export function normalizeCanonicalUserKeyString(key: string): string {
-  const t = key.trim();
-  if (!t) return "unknown";
-  const lower = t.toLowerCase();
-  if (lower === "unknown") return "unknown";
-  if (lower.startsWith("id:")) {
-    const v = t.slice(3).trim().toLowerCase();
-    return v ? `id:${v}` : "unknown";
-  }
-  if (lower.startsWith("email:")) {
-    const v = t.slice(6).trim().toLowerCase();
-    return v ? `email:${v}` : "unknown";
-  }
-  if (lower.startsWith("name:")) {
-    const v = t.slice(5).trim().toLowerCase();
-    return v ? `name:${v}` : "unknown";
-  }
-  return "unknown";
-}
-
-/**
- * Map QA metrics reviewer bucket keys to the same canonical shape as {@link canonicalKeyFromFeedbackSlice}
- * so `/users/[userKey]` resolves consistently.
- */
-export function canonicalUserKeyFromQaGroupKey(groupKey: string): string {
-  return normalizeCanonicalUserKeyString(groupKey);
-}
-
-export function userProfileHrefFromQaGroupKey(groupKey: string): string {
-  return `/users/${encodeUserKeyForPath(canonicalUserKeyFromQaGroupKey(groupKey))}`;
-}
-
-export function getDisplayNameForUserKey(
-  key: string,
-  nameByUserId: Map<string, string>,
-): string {
-  if (key === "unknown") return "Unknown";
-  if (key.startsWith("id:")) {
-    const raw = key.slice(3);
-    const resolved = nameByUserId.get(raw.toLowerCase());
-    return resolved ?? raw;
-  }
-  if (key.startsWith("email:")) return key.slice(6);
-  if (key.startsWith("name:")) return key.slice(5);
-  return key;
-}
-
-export function resolveDisplayName(
-  key: string,
-  candidate: { name?: string; email?: string; id?: string },
-  nameByUserId: Map<string, string>,
-): string {
-  if (candidate.name && candidate.name.trim()) return candidate.name.trim();
-  if (candidate.email && candidate.email.trim()) return candidate.email.trim();
-  if (candidate.id && candidate.id.trim()) {
-    const id = candidate.id.trim();
-    return nameByUserId.get(id.toLowerCase()) ?? id;
-  }
-  return getDisplayNameForUserKey(key, nameByUserId);
-}
-
-/**
- * When the primary label is a resolved name (not a raw id / not email-as-title), show a
- * secondary email line if we have one and it is not redundant.
- */
-export function secondaryContactEmailLine(opts: {
-  key: string;
-  displayName: string;
-  contactEmail: string | null | undefined;
-}): string | null {
-  const email = opts.contactEmail?.trim();
-  if (!email) return null;
-  if (opts.key.startsWith("email:")) return null;
-  if (opts.key === "unknown") return null;
-  if (email.toLowerCase() === opts.displayName.trim().toLowerCase()) return null;
-  if (opts.key.startsWith("id:")) {
-    const rawId = opts.key.slice(3).trim();
-    if (opts.displayName.trim().toLowerCase() === rawId.toLowerCase()) return null;
-    return email;
-  }
-  if (opts.key.startsWith("name:")) return email;
-  return null;
-}
+export {
+  canonicalKeyFromFeedbackSlice,
+  canonicalUserKeyFromQaGroupKey,
+  encodeUserKeyForPath,
+  filterUserDirectoryByNameOrEmail,
+  formatUserKey,
+  getDisplayNameForUserKey,
+  normalizeCanonicalUserKeyString,
+  parseUserKeyFromParam,
+  resolveDisplayName,
+  secondaryContactEmailLine,
+  userProfileHrefFromQaGroupKey,
+  type ParsedUserKey,
+  type UserDirectoryEntry,
+} from "@/lib/users-directory-keys";
 
 function feedbackRowsToDisplayCandidate(
   rows: Array<{
@@ -255,6 +124,44 @@ export function promptMetaMatchesCanonicalUserKey(
   const parsed = parseUserKeyFromParam(encodeURIComponent(canonicalUserKey));
   if (!parsed) return false;
   return promptMetaMatchesParsedKey(meta, parsed);
+}
+
+/** Best-effort id → display name map for mentorship / metrics (users.json + fleet export + feedback). */
+export async function buildFeedbackDisplayNameByUserId(
+  prisma: PrismaClient,
+): Promise<Map<string, string>> {
+  const rows = await prisma.feedback.findMany({
+    where: { createdById: { not: null } },
+    select: { createdById: true, createdByName: true, createdByEmail: true },
+  });
+  const out = new Map<string, string>();
+  for (const row of rows) {
+    const id = row.createdById?.trim().toLowerCase();
+    if (!id) continue;
+    const name = row.createdByName?.trim();
+    if (isValidAuthorDisplayName(name)) {
+      out.set(id, name!);
+      continue;
+    }
+    const email = row.createdByEmail?.trim();
+    if (email?.includes("@") && !out.has(id)) {
+      out.set(id, email);
+    }
+  }
+  return out;
+}
+
+/** Prefer fleet export and feedback names over UUID placeholders in `users/users.json`. */
+export async function buildEnrichedUserDisplayNames(
+  prisma: PrismaClient,
+  base: Map<string, string>,
+): Promise<Map<string, string>> {
+  const fleetExport = loadUsersWithJoinDatesExport();
+  return mergeDisplayNameByUserId(
+    base,
+    fleetJoinExportToDisplayNameByUserId(fleetExport.members),
+    await buildFeedbackDisplayNameByUserId(prisma),
+  );
 }
 
 export async function buildUserDirectory(
@@ -345,6 +252,8 @@ export async function fetchUserDetail(
     taskKey: string | null;
     createdAt: string;
     analyzedAt: string | null;
+    promptQualityRating: FeedbackPromptQualityRating | null;
+    extra: unknown;
   }>;
 }> {
   const key = formatUserKey(parsed);
@@ -405,6 +314,8 @@ export async function fetchUserDetail(
     taskKey: r.taskKey,
     createdAt: r.createdAt.toISOString(),
     analyzedAt: r.analyzedAt?.toISOString() ?? null,
+    promptQualityRating: parseFeedbackPromptQualityRating(r.extra),
+    extra: r.extra,
   }));
 
   return { key, displayName, secondaryEmail, prompts, feedback };

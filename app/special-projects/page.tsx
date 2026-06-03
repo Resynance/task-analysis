@@ -66,6 +66,74 @@ export default function SpecialProjectsHomePage() {
             similar, or translation-like signals before submission.
           </p>
         </Link>
+
+        <Link
+          href="/special-projects/similarity-check"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Prompt similarity check</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Compare prompt bodies within a project and environment—across all authors or
+            within each writer—to surface near-duplicates.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/graded-assessments"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Graded assessments</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Import a local JSON export of Fleet grading list rows (writers, scores, links) from
+            the CLI script.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/weekly-slack-summary"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Weekly Slack summary</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Summarize the past week in designer and QA Slack channels from a slackdump archive,
+            with optional refresh from Slack before each run.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/writer-quality-analysis"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">
+            Writer Quality and Analysis
+          </h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Flagged writers from #writer-quality-alerts (past 7 days) with their imported tasks
+            from the same window.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/offboarding-review"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Offboarding Review</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Review flagged users from a local CSV and track per-user task authenticity and
+            similarity check outcomes when run.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/senior-review-flags"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Senior Review Flags</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Browse Fleet QA task flags (pending, confirmed, dismissed) from senior review.
+            Refresh with an updated session cookie to sync live data.
+          </p>
+        </Link>
       </section>
     </div>
   );

@@ -17,6 +17,7 @@ import {
   getOpenclawWorkflowStepsOutDir,
 } from "@/lib/openclaw-trace-exports";
 import { resolveLlmConfig } from "@/lib/llm-config";
+import { formatOpenclawWorldBodyForPrompt } from "@/lib/openclaw-world-body";
 import { prisma } from "@/lib/prisma";
 import { runProcessStreaming } from "@/lib/run-process";
 import { getSpecialProjectUiLabels } from "@/lib/special-project-labels";
@@ -26,7 +27,8 @@ export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 const bodySchema = z.object({
-  worldsText: z.string(),
+  worldsText: z.string().optional(),
+  openclawWorldId: z.string().optional(),
   taskKey: z.string().optional(),
   limit: z.number().int().positive().optional(),
   model: z.string().optional(),
@@ -171,10 +173,27 @@ export async function POST(request: Request) {
   }
   const body = parsed.data;
   const spUi = getSpecialProjectUiLabels();
+  const worldsTextRaw = body.worldsText?.trim() ?? "";
+  const openclawWorldId = body.openclawWorldId?.trim() ?? "";
+  let resolvedWorldText = worldsTextRaw;
 
-  if (!body.worldsText.trim()) {
+  if (!resolvedWorldText && openclawWorldId) {
+    const row = await prisma.openclawWorld.findUnique({
+      where: { id: openclawWorldId },
+      select: { body: true, bodyFormat: true },
+    });
+    if (!row) {
+      return NextResponse.json({ error: "Saved world not found." }, { status: 404 });
+    }
+    resolvedWorldText = formatOpenclawWorldBodyForPrompt(row.body, row.bodyFormat).trim();
+  }
+
+  if (!resolvedWorldText) {
     return NextResponse.json(
-      { error: "World text is empty. Paste or import worlds on the overview first." },
+      {
+        error:
+          "World text is empty. Choose a saved world or paste/import one-off text.",
+      },
       { status: 400 },
     );
   }
@@ -250,7 +269,7 @@ export async function POST(request: Request) {
 
         tmpDir = await mkdtemp(path.join(os.tmpdir(), "openclaw-audit-"));
         const worldPath = path.join(tmpDir, "world.txt");
-        await writeFile(worldPath, body.worldsText.trim(), "utf8");
+        await writeFile(worldPath, resolvedWorldText, "utf8");
 
         const args: string[] = [
           auditScript,

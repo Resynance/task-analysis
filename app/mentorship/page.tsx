@@ -1,6 +1,10 @@
 import Link from "next/link";
-import { deletePodAction } from "@/app/mentorship/actions";
+import { MentorshipCrossPodPanel } from "@/components/mentorship-cross-pod-panel";
+import { MentorshipDeletePodButton } from "@/components/mentorship-delete-pod-button";
 import { MentorshipNewPodModal } from "@/components/mentorship-new-pod-modal";
+import { MentorshipSlackRefreshButton } from "@/components/mentorship-slack-refresh-button";
+import { MentorshipSlackRefreshPanel } from "@/components/mentorship-slack-refresh-panel";
+import { loadCrossPodAnalysisSavedPayload } from "@/lib/mentorship-cross-pod-load";
 import { prisma } from "@/lib/prisma";
 import type { Metadata } from "next";
 
@@ -10,13 +14,32 @@ export const metadata: Metadata = {
   title: "Mentorship",
 };
 
-export default async function MentorshipPage() {
-  const pods = await prisma.mentorshipPod.findMany({
-    orderBy: { updatedAt: "desc" },
-    include: {
-      _count: { select: { members: true } },
-    },
-  });
+export default async function MentorshipPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ crossPodError?: string }>;
+}) {
+  const sp = await searchParams;
+  const crossPodError =
+    typeof sp.crossPodError === "string" && sp.crossPodError.trim()
+      ? sp.crossPodError.trim()
+      : null;
+
+  const [pods, crossPodRow] = await Promise.all([
+    prisma.mentorshipPod.findMany({
+      orderBy: { updatedAt: "desc" },
+      include: {
+        _count: { select: { members: true } },
+      },
+    }),
+    prisma.mentorshipCrossPodAnalysis.findUnique({
+      where: { id: "latest" },
+    }),
+  ]);
+
+  const crossPodPayload = crossPodRow
+    ? loadCrossPodAnalysisSavedPayload(crossPodRow.reportJson)
+    : null;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 px-5 py-14">
@@ -34,7 +57,16 @@ export default async function MentorshipPage() {
           </p>
         </div>
         <div className="shrink-0 pt-1">
-          <MentorshipNewPodModal />
+          <div className="flex items-center gap-2">
+            <a
+              href="/api/mentorship/pods/summaries-zip"
+              className="inline-flex items-center rounded-lg border border-zinc-700 bg-zinc-900/50 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-800/70"
+            >
+              Download pod PDF reports (.zip)
+            </a>
+            <MentorshipSlackRefreshButton />
+            <MentorshipNewPodModal />
+          </div>
         </div>
       </header>
 
@@ -67,20 +99,25 @@ export default async function MentorshipPage() {
                     {pod._count.members} member{pod._count.members === 1 ? "" : "s"}
                   </p>
                 </div>
-                <form action={deletePodAction}>
-                  <input type="hidden" name="podId" value={pod.id} />
-                  <button
-                    type="submit"
-                    className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 transition hover:border-rose-900/80 hover:text-rose-300"
-                  >
-                    Delete
-                  </button>
-                </form>
+                <MentorshipDeletePodButton
+                  podId={pod.id}
+                  podName={pod.name}
+                  memberCount={pod._count.members}
+                />
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      <MentorshipSlackRefreshPanel />
+
+      <MentorshipCrossPodPanel
+        hasPods={pods.length > 0}
+        crossPodError={crossPodError}
+        initialSavedPayload={crossPodPayload}
+        initialSavedRowUpdatedAtIso={crossPodRow?.updatedAt.toISOString() ?? null}
+      />
     </div>
   );
 }

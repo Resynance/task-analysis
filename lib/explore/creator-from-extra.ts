@@ -1,13 +1,29 @@
 export const UNKNOWN_CREATOR_LABEL = "Unknown creator";
 
+function readExtraString(extra: unknown, key: string): string | null {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null;
+  const raw = (extra as Record<string, unknown>)[key];
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return raw.trim();
+}
+
 /** Raw `created_by` value from task `extra`, if any. */
 export function getCreatedByIdFromExtra(extra: unknown): string | null {
   if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
     return null;
   }
-  const cb = (extra as Record<string, unknown>).created_by;
-  if (typeof cb !== "string" || !cb.trim()) return null;
-  return cb.trim();
+  return readExtraString(extra, "created_by");
+}
+
+/** Author display name from CSV import (`created_by_name` on `extra`). */
+export function getCreatedByNameFromExtra(extra: unknown): string | null {
+  return readExtraString(extra, "created_by_name");
+}
+
+/** Author email from CSV import (`created_by_email` on `extra`). */
+export function getCreatedByEmailFromExtra(extra: unknown): string | null {
+  const email = readExtraString(extra, "created_by_email");
+  return email?.includes("@") ? email.toLowerCase() : null;
 }
 
 /**

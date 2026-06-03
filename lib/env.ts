@@ -15,6 +15,17 @@ export function getDatabaseUrl(): string {
   return url;
 }
 
+const DEFAULT_BATCH_CONCURRENCY = 3;
+
+function parseBatchConcurrencyEnv(
+  raw: string | undefined,
+  fallback = DEFAULT_BATCH_CONCURRENCY,
+): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, 32);
+}
+
 /** Baseline LLM values from environment (overridden by app settings when present). */
 export function getLlmEnvDefaults() {
   const providerRaw = process.env.LLM_PROVIDER ?? "openrouter";
@@ -36,6 +47,12 @@ export function getLlmEnvDefaults() {
     lmstudioBaseUrl:
       process.env.LMSTUDIO_BASE_URL ?? "http://127.0.0.1:1234/v1",
     lmstudioModel: process.env.LMSTUDIO_MODEL ?? "local-model",
+    lmstudioConcurrency: parseBatchConcurrencyEnv(
+      process.env.LMSTUDIO_CONCURRENCY,
+    ),
+    openrouterConcurrency: parseBatchConcurrencyEnv(
+      process.env.OPENROUTER_CONCURRENCY,
+    ),
     remoteApiBaseUrl:
       process.env.REMOTE_API_BASE_URL ?? "https://api.openai.com/v1",
     remoteApiModel: process.env.REMOTE_API_MODEL ?? "gpt-4o-mini",

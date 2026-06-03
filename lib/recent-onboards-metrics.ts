@@ -264,8 +264,22 @@ export function sortRecentOnboardUsersByLastName(
   );
 }
 
+/** Repo-relative `users/` directory (join exports, `users.json`). */
+export function resolveUsersDirectoryAbsolute(): string {
+  const cwd = process.cwd();
+  const primary = path.join(cwd, "users");
+  const nested = path.join(cwd, "task-analysis", "users");
+  if (path.basename(cwd) === "task-analysis") {
+    return primary;
+  }
+  if (existsSync(nested)) {
+    return nested;
+  }
+  return primary;
+}
+
 export function getRecentOnboardsMetricsJsonPath(): string {
-  return path.join(process.cwd(), ...RECENT_ONBOARDS_JSON_REL);
+  return path.join(resolveUsersDirectoryAbsolute(), "users_recent_joins.json");
 }
 
 export function loadRecentOnboardsMetrics(now = new Date()): RecentOnboardsMetrics {

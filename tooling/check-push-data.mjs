@@ -2,8 +2,8 @@
 /**
  * Lightweight pre-push guard before `git push`.
  *
- * 1) **Path denylist** — fails if git-tracked paths look like local datasets, secrets, build
- * artifacts, or trace-export audit `reports/` trees that should stay out of the remote.
+ * 1) **Path denylist** — fails if git-tracked paths look like secrets, build artifacts, or
+ *    runtime **data** exports (prompts/, projects data paths, users/*.json, etc.).
  * 2) **Heuristic secret scan** — regex over tracked `.ts/.tsx/.js/.json/.md/.yml` for obvious API
  * key / token shapes (expect false positives; review manually).
  *
@@ -13,6 +13,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { projectDataDenyPatterns } from "./project-data-ignore-patterns.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..");
@@ -68,18 +70,14 @@ const denyPatterns = [
   { re: /^\.env$/i, msg: ".env (secrets)" },
   { re: /\.db$/i, msg: "SQLite database" },
   { re: /\.(pem|p12|pfx)$/i, msg: "Key material" },
-  {
-    re: /^projects\/(?!\.gitkeep$).*$/,
-    msg: "projects/ (gitignored — local only)",
-  },
+  ...projectDataDenyPatterns,
   { re: /\.har$/i, msg: "HAR capture" },
   { re: /^node_modules\//, msg: "node_modules" },
   { re: /^\.next\//, msg: ".next build" },
   { re: /^generated\//, msg: "Prisma generated client" },
-  { re: /^scripts\//, msg: "scripts/ (gitignored — local only)" },
-  { re: /^all_prompt_status\//, msg: "all_prompt_status/ (gitignored — local only)" },
-  { re: /^all-prompts-status\//, msg: "all-prompts-status/ (gitignored — local only)" },
-  { re: /^scenarios\/fos-code\.json$/i, msg: "scenarios/fos-code.json (gitignored)" },
+  { re: /^all_prompt_status\//, msg: "all_prompt_status/ (data dump)" },
+  { re: /^all-prompts-status\//, msg: "all-prompts-status/ (data dump)" },
+  { re: /^scenarios\/fos-code\.json$/i, msg: "scenarios/fos-code.json (sensitive payload)" },
 ];
 
 for (const key of ["TASK_ANALYSIS_TRACE_EXPORTS_DIR", "TASK_ANALYSIS_PM_FAILURE_DIR"]) {
@@ -125,4 +123,4 @@ if (keyHits.length) {
 
 console.log("\n✓ No deny-listed tracked paths.");
 console.log("✓ No obvious secret patterns in scanned tracked sources.");
-console.log("\nSee .gitignore for local-only paths (.env, *.db, prompts/, reports/, …).\n");
+console.log("\nSee .gitignore and tooling/project-data-ignore-patterns.mjs for data vs logic paths.\n");

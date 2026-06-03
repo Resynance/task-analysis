@@ -1,7 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { OPENROUTER_CREDITS_REFRESH_EVENT } from "@/lib/openrouter-credits-refresh";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  OPENROUTER_CREDITS_MIN_FETCH_MS,
+  OPENROUTER_CREDITS_POLL_MS,
+  OPENROUTER_CREDITS_REFRESH_EVENT,
+} from "@/lib/openrouter-credits-refresh";
 
 type CreditsOk = {
   show: true;
@@ -29,10 +33,25 @@ const usd = new Intl.NumberFormat(undefined, {
 
 export function OpenRouterCreditsBadge() {
   const [data, setData] = useState<CreditsResponse | null>(null);
+  const lastFetchAt = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(
+    async (options?: { bypassThrottle?: boolean; fresh?: boolean }) => {
+    const now = Date.now();
+    if (
+      !options?.bypassThrottle &&
+      now - lastFetchAt.current < OPENROUTER_CREDITS_MIN_FETCH_MS
+    ) {
+      return;
+    }
+    lastFetchAt.current = now;
+
+    const url = options?.fresh
+      ? "/api/llm/openrouter-credits?fresh=1"
+      : "/api/llm/openrouter-credits";
+
     try {
-      const res = await fetch("/api/llm/openrouter-credits", {
+      const res = await fetch(url, {
         cache: "no-store",
       });
       const json = (await res.json()) as CreditsResponse;
@@ -40,16 +59,20 @@ export function OpenRouterCreditsBadge() {
     } catch {
       setData({ show: true, ok: false, error: "Network error" });
     }
-  }, []);
+  },
+  []);
 
   useEffect(() => {
-    const t = window.setTimeout(() => void load(), 0);
+    const t = window.setTimeout(
+      () => void load({ bypassThrottle: true, fresh: true }),
+      0,
+    );
     return () => window.clearTimeout(t);
   }, [load]);
 
   useEffect(() => {
     const onRefresh = () => {
-      void load();
+      void load({ fresh: true });
     };
     window.addEventListener(OPENROUTER_CREDITS_REFRESH_EVENT, onRefresh);
     return () =>
@@ -59,7 +82,7 @@ export function OpenRouterCreditsBadge() {
   useEffect(() => {
     const id = window.setInterval(() => {
       void load();
-    }, 45_000);
+    }, OPENROUTER_CREDITS_POLL_MS);
     return () => window.clearInterval(id);
   }, [load]);
 

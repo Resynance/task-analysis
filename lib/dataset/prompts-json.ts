@@ -16,10 +16,17 @@ export const taskRowSchema = z.object({
   key: z.string(),
   created_at: z.string(),
   created_by: z.string().optional(),
+  /** From CSV `created_by_name` (e.g. tryouts.csv). */
+  created_by_name: z.string().optional(),
+  /** From CSV `created_by_email` (e.g. tryouts.csv). */
+  created_by_email: z.string().optional(),
   task_lifecycle_status: z.string().optional(),
   task_modality: z.string().optional(),
   team_id: z.string().optional(),
   task_project_target_id: z.string().optional(),
+  project_name: z.string().optional(),
+  project_key: z.string().optional(),
+  project_id: z.string().optional(),
   eval_task_versions: evalVersionSchema.nullish(),
 });
 
@@ -183,7 +190,7 @@ export function escapeBadControlsInJsonStrings(input: string): string {
  * Supports a single JSON array, or multiple root arrays accidentally concatenated
  * (e.g. `][` between `...}]` and `{...}`).
  */
-function parseJsonArrays(raw: string): unknown[] {
+function parseJsonArrays(raw: string, fileLabel?: string): unknown[] {
   const trimmed = raw.trim();
   const sanitized = escapeBadControlsInJsonStrings(trimmed);
 
@@ -212,15 +219,16 @@ function parseJsonArrays(raw: string): unknown[] {
       mergeMsg === firstErr
         ? mergeMsg
         : `${firstErr}; after ][][ merge: ${mergeMsg}`;
+    const label = fileLabel ? `${fileLabel}: ` : "";
     throw new Error(
-      `Could not parse prompts.json as a JSON array (try fixing truncated or merged arrays). ${detail}`,
+      `${label}Could not parse as a JSON array of tasks (not a metrics/sidecar export?). ${detail}`,
     );
   }
 }
 
 export function parsePromptsJsonFile(filePath: string): TaskRow[] {
   const raw = readFileSync(filePath, "utf8");
-  const data = parseJsonArrays(raw);
+  const data = parseJsonArrays(raw, path.basename(filePath));
   return data.map((row, i) => {
     const parsed = taskRowSchema.safeParse(row);
     if (!parsed.success) {
@@ -279,14 +287,20 @@ export function buildExtra(
     id: row.id,
     key: row.key,
     created_at: row.created_at,
-    created_by: row.created_by ?? null,
+    created_by: row.created_by?.trim().toLowerCase() ?? null,
+    created_by_name: row.created_by_name ?? null,
+    created_by_email: row.created_by_email ?? null,
     task_lifecycle_status: row.task_lifecycle_status ?? null,
     task_modality: row.task_modality ?? null,
     team_id: row.team_id ?? null,
     task_project_target_id: row.task_project_target_id ?? null,
+    project_name: row.project_name ?? null,
+    project_key: row.project_key ?? null,
+    project_id: row.project_id ?? null,
     eval_task_versions: v
       ? {
           id: v.id,
+          prompt: v.prompt?.trim() ? v.prompt.trim() : null,
           env_key: v.env_key ?? null,
           version_no: v.version_no ?? null,
           metadata: scrubRecordProjectFieldsFromMetadata(v.metadata),

@@ -1,13 +1,22 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  isOpenclawWorldBodyFormat,
+  normalizeOpenclawWorldBodyInput,
+} from "@/lib/openclaw-world-body";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
 const patchSchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  body: z.string().optional(),
+  body: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  bodyFormat: z.string().optional(),
 });
+
+function worldBodyErrorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : "Invalid body";
+}
 
 export async function GET(
   _request: Request,
@@ -16,7 +25,13 @@ export async function GET(
   const { id } = await ctx.params;
   const row = await prisma.openclawWorld.findUnique({
     where: { id },
-    select: { id: true, name: true, body: true, updatedAt: true },
+    select: {
+      id: true,
+      name: true,
+      body: true,
+      bodyFormat: true,
+      updatedAt: true,
+    },
   });
   if (!row) {
     return NextResponse.json({ error: "World not found." }, { status: 404 });
@@ -40,9 +55,43 @@ export async function PATCH(
     const msg = parsed.error.issues[0]?.message ?? "Invalid body";
     return NextResponse.json({ error: msg }, { status: 400 });
   }
-  const data: { name?: string; body?: string } = {};
+  if (
+    parsed.data.bodyFormat != null &&
+    parsed.data.bodyFormat.trim() &&
+    !isOpenclawWorldBodyFormat(parsed.data.bodyFormat.trim())
+  ) {
+    return NextResponse.json(
+      { error: "bodyFormat must be text or json." },
+      { status: 400 },
+    );
+  }
+
+  const data: { name?: string; body?: string; bodyFormat?: string } = {};
   if (parsed.data.name != null) data.name = parsed.data.name.trim();
-  if (parsed.data.body != null) data.body = parsed.data.body;
+
+  if (parsed.data.body != null || parsed.data.bodyFormat != null) {
+    const existing = await prisma.openclawWorld.findUnique({
+      where: { id },
+      select: { body: true, bodyFormat: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: "World not found." }, { status: 404 });
+    }
+    try {
+      const normalized = normalizeOpenclawWorldBodyInput({
+        body: parsed.data.body ?? existing.body,
+        bodyFormat: parsed.data.bodyFormat ?? existing.bodyFormat,
+      });
+      data.body = normalized.body;
+      data.bodyFormat = normalized.bodyFormat;
+    } catch (e) {
+      return NextResponse.json(
+        { error: worldBodyErrorMessage(e) },
+        { status: 400 },
+      );
+    }
+  }
+
   if (Object.keys(data).length === 0) {
     return NextResponse.json({ error: "No fields to update." }, { status: 400 });
   }
@@ -50,7 +99,7 @@ export async function PATCH(
     const row = await prisma.openclawWorld.update({
       where: { id },
       data,
-      select: { id: true, name: true, updatedAt: true },
+      select: { id: true, name: true, bodyFormat: true, updatedAt: true },
     });
     return NextResponse.json(row);
   } catch {

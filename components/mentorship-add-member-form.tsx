@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { upsertPodMemberAction } from "@/app/mentorship/actions";
-import type { UserDirectoryEntry } from "@/lib/users-directory";
-import { filterUserDirectoryByNameOrEmail } from "@/lib/users-directory";
+import {
+  filterUserDirectoryByNameOrEmail,
+  type UserDirectoryEntry,
+} from "@/lib/users-directory-keys";
 
 export function MentorshipAddMemberForm(props: {
   podId: string;

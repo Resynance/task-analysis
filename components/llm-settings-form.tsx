@@ -11,6 +11,8 @@ export type LlmSafeDefaults = {
   openrouterModel: string;
   lmstudioBaseUrl: string;
   lmstudioModel: string;
+  lmstudioConcurrency: number;
+  openrouterConcurrency: number;
   remoteApiBaseUrl: string;
   remoteApiModel: string;
   openrouterHttpReferer: string;
@@ -23,6 +25,8 @@ type FormState = {
   openrouterModel: string;
   lmstudioBaseUrl: string;
   lmstudioModel: string;
+  lmstudioConcurrency: string;
+  openrouterConcurrency: string;
   remoteApiBaseUrl: string;
   remoteApiModel: string;
   openrouterHttpReferer: string;
@@ -57,6 +61,8 @@ export function LlmSettingsForm(props: {
         openrouterModel: form.openrouterModel,
         lmstudioBaseUrl: form.lmstudioBaseUrl,
         lmstudioModel: form.lmstudioModel,
+        lmstudioConcurrency: form.lmstudioConcurrency,
+        openrouterConcurrency: form.openrouterConcurrency,
         remoteApiBaseUrl: form.remoteApiBaseUrl,
         remoteApiModel: form.remoteApiModel,
         openrouterHttpReferer: form.openrouterHttpReferer,
@@ -270,6 +276,28 @@ export function LlmSettingsForm(props: {
               </button>
             ) : null}
           </div>
+          <label className="flex flex-col gap-2 text-sm">
+            <span className="text-zinc-500">Batch analyze concurrency</span>
+            <input
+              type="number"
+              min={1}
+              max={32}
+              value={form.openrouterConcurrency}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  openrouterConcurrency: e.target.value,
+                }))
+              }
+              placeholder={String(d.openrouterConcurrency)}
+              className="w-28 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-zinc-100 placeholder:text-zinc-600"
+            />
+            <span className="text-xs text-zinc-600">
+              How many rubric scores to request in parallel during batch analyze
+              (default env: {d.openrouterConcurrency}). Watch OpenRouter rate limits
+              if you raise this.
+            </span>
+          </label>
         </section>
       ) : form.provider === "remote_api" ? (
         <section className="flex flex-col gap-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-6">
@@ -366,7 +394,33 @@ export function LlmSettingsForm(props: {
               className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-zinc-100 placeholder:text-zinc-600"
             />
             <span className="text-xs text-zinc-600">
-              Must match the model loaded in LM Studio (OpenAI-compatible API).
+              Must match the model loaded in LM Studio. For batch rubric scoring, set{" "}
+              <strong className="font-medium text-zinc-500">Context Length</strong> to at least{" "}
+              <strong className="font-medium text-zinc-500">8192</strong> when loading the model
+              (4096 is too small for the rubric + Qwen 3.5). The app caps{" "}
+              <code className="text-zinc-400">max_tokens</code> to fit that window.
+            </span>
+          </label>
+          <label className="flex flex-col gap-2 text-sm">
+            <span className="text-zinc-500">Batch analyze concurrency</span>
+            <input
+              type="number"
+              min={1}
+              max={32}
+              value={form.lmstudioConcurrency}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  lmstudioConcurrency: e.target.value,
+                }))
+              }
+              placeholder={String(d.lmstudioConcurrency)}
+              className="w-28 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-zinc-100 placeholder:text-zinc-600"
+            />
+            <span className="text-xs text-zinc-600">
+              How many rubric scores to run in parallel during batch analyze.
+              Match LM Studio&apos;s <strong className="font-medium text-zinc-500">Parallel</strong> setting
+              (default env: {d.lmstudioConcurrency}).
             </span>
           </label>
         </section>

@@ -28,6 +28,16 @@ export const TASK_ENVIRONMENTS = [
     label: "Finance-lh",
     description: "Multi-app finance (Finance-lh)",
   },
+  {
+    id: "sre",
+    label: "SRE",
+    description: "Site reliability / operations evaluation tasks",
+  },
+  {
+    id: "fos_hr",
+    label: "FOS HR",
+    description: "Fleet operations HR tryouts environment",
+  },
 ] as const;
 
 export type TaskEnvironmentId = (typeof TASK_ENVIRONMENTS)[number]["id"];
@@ -52,6 +62,8 @@ const BASE_SLUGS = new Set<string>([
   "harbor",
   "quickbooks",
   "finance_lh",
+  "sre",
+  "fos_hr",
   "unmapped",
 ]);
 
@@ -113,6 +125,8 @@ export function resolveCanonicalEnvId(
   ) {
     return "finance_lh";
   }
+  if (k === "sre" || k.includes("site reliability")) return "sre";
+  if (k === "fos-hr" || k === "fos_hr" || k.includes("fos hr")) return "fos_hr";
 
   return null;
 }
@@ -151,7 +165,7 @@ export function envMatchesFilter(
   }
 
   if (filter === "unmapped") {
-    return resolveCanonicalEnvId(envKey) === null;
+    return !envKey?.trim();
   }
 
   const id = resolveCanonicalEnvId(envKey);
@@ -175,7 +189,7 @@ export function getEnvironmentLabel(
 /** Short label for filters in UI (Insights, exports, etc.). */
 export function getEnvFilterShortLabel(filter: EnvFilter): string {
   if (filter === "all") return "All environments";
-  if (filter === "unmapped") return "Unmapped";
+  if (filter === "unmapped") return "No env key";
   if (typeof filter === "object" && filter.kind === "raw_env") {
     return filter.label ?? filter.normalized;
   }
@@ -185,7 +199,10 @@ export function getEnvFilterShortLabel(filter: EnvFilter): string {
 
 /** One-line context for report headers; empty for unmapped or custom raw envs. */
 export function getEnvFilterDescription(filter: EnvFilter): string {
-  if (filter === "all" || filter === "unmapped") return "";
+  if (filter === "all") return "";
+  if (filter === "unmapped") {
+    return "Tasks with no env_key on import (empty or missing)";
+  }
   if (typeof filter === "object" && filter.kind === "raw_env") {
     return "Custom evaluation environment from task exports";
   }
@@ -197,7 +214,7 @@ type RowWithEnv = { envKey?: string | null; projectKey?: string | null };
 
 /**
  * Dropdown options from actual data: All, each canonical env present, each distinct
- * non-canonical env_key (e.g. fos-code), then Unmapped if anything maps to “unknown”.
+ * non-canonical env_key (e.g. fos-hr, sre), then “No env key” when any row lacks env_key.
  * When `projectFilter` is not `all`, only rows in that project are considered.
  */
 export function buildEnvFilterOptionsFromRows(
@@ -216,16 +233,17 @@ export function buildEnvFilterOptionsFromRows(
   let needsUnmapped = false;
 
   for (const r of scoped) {
-    const id = resolveCanonicalEnvId(r.envKey);
     const ek = r.envKey?.trim();
+    if (!ek) {
+      needsUnmapped = true;
+      continue;
+    }
+    const id = resolveCanonicalEnvId(ek);
     if (id) {
       seenCanonical.add(id);
     } else {
-      needsUnmapped = true;
-      if (ek) {
-        const n = ek.toLowerCase();
-        if (!rawKeys.has(n)) rawKeys.set(n, ek);
-      }
+      const n = ek.toLowerCase();
+      if (!rawKeys.has(n)) rawKeys.set(n, ek);
     }
   }
 

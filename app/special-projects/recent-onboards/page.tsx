@@ -259,9 +259,10 @@ export default async function RecentOnboardsPage({
           Recent onboard task quality
         </h1>
         <p className="mt-3 max-w-3xl text-zinc-400">
-          Reads a local CSV of onboard emails, maps each email to an imported user id from{" "}
-          <code className="text-zinc-300">users/users.json</code>, then summarizes authored
-          prompt/task quality from existing imported prompt data.
+          Reads a local CSV of onboard emails (optional{" "}
+          <code className="text-zinc-300">date_joined_raw</code> column), maps each email to an
+          imported user id from <code className="text-zinc-300">users/users.json</code>, then
+          summarizes authored prompt/task quality from existing imported prompt data.
         </p>
       </header>
 
@@ -275,7 +276,8 @@ export default async function RecentOnboardsPage({
               {analysis.csvRelativePath}
             </p>
             <p className="mt-2 text-sm text-zinc-500">
-              This file lives under <code>projects/</code>, so it stays local and gitignored.
+              This CSV is runtime data under <code>projects/</code> and is not committed (see{" "}
+              <code>projects/README.md</code>).
             </p>
           </div>
           <span
@@ -623,6 +625,7 @@ export default async function RecentOnboardsPage({
           <thead>
             <tr className="border-b border-zinc-800/80 text-xs uppercase tracking-wide text-zinc-500">
               <th className="px-4 py-3 font-medium">Onboard</th>
+              <th className="px-4 py-3 font-medium">Joined</th>
               <th className="px-4 py-3 text-right font-medium">Feedback</th>
               <th className="px-4 py-3 text-right font-medium">Tasks</th>
               <th className="px-4 py-3 text-right font-medium">Scored</th>
@@ -657,6 +660,9 @@ export default async function RecentOnboardsPage({
                   {!summary.userId ? (
                     <div className="mt-1 text-xs text-amber-300/80">No user id match</div>
                   ) : null}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3 text-zinc-400">
+                  {summary.dateJoinedLabel ?? "—"}
                 </td>
                 <td className="px-4 py-3 text-right font-mono text-xs text-zinc-300">
                   {summary.feedbackCount}

@@ -27,7 +27,7 @@ From the repo root:
 | Command | Purpose |
 |--------|---------|
 | `npm run check:push-data` | Fail if git-tracked paths match sensitive patterns (run before push; also runs in CI). |
-| `npm run lint` | ESLint (`eslint.config.mjs`; `projects/**` is ignored). |
+| `npm run lint` | ESLint (`eslint.config.mjs`). |
 | `npm run test:coverage` | Vitest with coverage thresholds (requires `vitest.sqlite` schema — see above). |
 | `npm run build` | Production Next.js build + TypeScript check. |
 | `npm run test:e2e` | Playwright smoke tests (Chromium). First time: `npx playwright install chromium`. Requires DB schema on the URL used by the dev server (defaults to `vitest.sqlite` in `playwright.config.mjs` if `DATABASE_URL` is unset). |

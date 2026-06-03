@@ -13,6 +13,19 @@ function pickTrimmed(obj: Record<string, string>, ...keys: string[]): string {
   return "";
 }
 
+/** `environment_name` → slug when `env_key` is missing (tryouts exports). */
+function envKeyFromCsvRecord(obj: Record<string, string>): string {
+  const direct = pickTrimmed(obj, "env_key", "environment", "env");
+  if (direct) return direct;
+  const name = pickTrimmed(obj, "environment_name");
+  if (!name) return "";
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9_-]/g, "");
+}
+
 function parseOptionalNumber(raw: string | undefined): number | undefined {
   if (raw == null || raw.trim() === "") return undefined;
   const n = Number(raw);
@@ -75,12 +88,19 @@ function csvRecordToTaskRow(
 
   const createdBy =
     pickTrimmed(obj, "created_by_id", "created_by", "author_id") || undefined;
+  const createdByName =
+    pickTrimmed(obj, "created_by_name", "author_name", "creator_name") || undefined;
+  const createdByEmail =
+    pickTrimmed(obj, "created_by_email", "author_email", "creator_email") ||
+    undefined;
 
   const built: TaskRow = {
     id,
     key,
     created_at: createdAt,
     ...(createdBy ? { created_by: createdBy } : {}),
+    ...(createdByName ? { created_by_name: createdByName } : {}),
+    ...(createdByEmail ? { created_by_email: createdByEmail } : {}),
     task_lifecycle_status:
       pickTrimmed(obj, "lifecycle_status", "task_lifecycle_status") ||
       undefined,
@@ -91,7 +111,7 @@ function csvRecordToTaskRow(
     eval_task_versions: {
       id: evalId,
       prompt: promptText,
-      env_key: pickTrimmed(obj, "env_key", "environment", "env") || undefined,
+      env_key: envKeyFromCsvRecord(obj) || undefined,
       ...(versionNo !== undefined ? { version_no: versionNo } : {}),
       ...(metadata != null ? { metadata } : {}),
       factual_answer: undefined,

@@ -8,26 +8,49 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 export async function POST() {
+  let promptResult: Awaited<ReturnType<typeof ingestPromptsFromPromptsDirectories>> | null =
+    null;
+  let feedbackResult: Awaited<ReturnType<typeof ingestFeedbackFromFeedbackDirectory>> | null =
+    null;
+  const errors: string[] = [];
+
   try {
-    const [promptResult, feedbackResult] = await Promise.all([
-      ingestPromptsFromPromptsDirectories(prisma),
-      ingestFeedbackFromFeedbackDirectory(prisma),
-    ]);
-    return NextResponse.json({
-      message: `${promptResult.message} | ${feedbackResult.message}`,
-      prompts: promptResult,
-      feedback: feedbackResult,
-    });
+    promptResult = await ingestPromptsFromPromptsDirectories(prisma);
   } catch (e) {
     console.error(e);
+    errors.push(
+      e instanceof Error ? e.message : "Prompt ingest failed.",
+    );
+  }
+
+  try {
+    feedbackResult = await ingestFeedbackFromFeedbackDirectory(prisma);
+  } catch (e) {
+    console.error(e);
+    errors.push(
+      e instanceof Error ? e.message : "Feedback ingest failed.",
+    );
+  }
+
+  if (!promptResult && !feedbackResult) {
     return NextResponse.json(
       {
-        error:
-          e instanceof Error
-            ? e.message
-            : "Ingest failed — check JSON or CSV format.",
+        error: errors.join(" | ") || "Ingest failed — check JSON or CSV format.",
       },
       { status: 500 },
     );
   }
+
+  const parts = [
+    promptResult?.message,
+    feedbackResult?.message,
+    errors.length > 0 ? `Warnings: ${errors.join(" | ")}` : null,
+  ].filter(Boolean);
+
+  return NextResponse.json({
+    message: parts.join(" | "),
+    prompts: promptResult,
+    feedback: feedbackResult,
+    warnings: errors.length > 0 ? errors : undefined,
+  });
 }

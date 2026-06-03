@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getLlmEnvDefaults } from "@/lib/env";
+import {
+  isPlausibleOpenRouterApiKey,
+  normalizeApiKeyInput,
+} from "@/lib/llm-api-key";
 import { resolveLlmConfig } from "@/lib/llm-config";
 import type { LlmProviderId } from "@/lib/llm-config";
 
@@ -27,6 +31,8 @@ export async function GET() {
       openrouterModel: env.openrouterModel,
       lmstudioBaseUrl: env.lmstudioBaseUrl,
       lmstudioModel: env.lmstudioModel,
+      lmstudioConcurrency: env.lmstudioConcurrency,
+      openrouterConcurrency: env.openrouterConcurrency,
       remoteApiBaseUrl: env.remoteApiBaseUrl,
       remoteApiModel: env.remoteApiModel,
       openrouterHttpReferer: env.openrouterHttpReferer,
@@ -39,6 +45,8 @@ export async function GET() {
         openrouterModel: cfg.openrouterModel,
         lmstudioBaseUrl: cfg.lmstudioBaseUrl,
         lmstudioModel: cfg.lmstudioModel,
+        lmstudioConcurrency: cfg.lmstudioConcurrency,
+        openrouterConcurrency: cfg.openrouterConcurrency,
         remoteApiBaseUrl: cfg.remoteApiBaseUrl,
         remoteApiModel: cfg.remoteApiModel,
         hasOpenrouterApiKey: Boolean(cfg.openrouterApiKey),
@@ -53,6 +61,14 @@ export async function GET() {
         openrouterModel: row?.openrouterModel ?? "",
         lmstudioBaseUrl: row?.lmstudioBaseUrl ?? "",
         lmstudioModel: row?.lmstudioModel ?? "",
+        lmstudioConcurrency:
+          row?.lmstudioConcurrency != null
+            ? String(row.lmstudioConcurrency)
+            : "",
+        openrouterConcurrency:
+          row?.openrouterConcurrency != null
+            ? String(row.openrouterConcurrency)
+            : "",
         remoteApiBaseUrl: row?.remoteApiBaseUrl ?? "",
         remoteApiModel: row?.remoteApiModel ?? "",
         openrouterHttpReferer: row?.openrouterHttpReferer ?? "",
@@ -77,6 +93,20 @@ const patchSchema = z.object({
   openrouterModel: z.union([z.string().min(1), z.literal("")]).optional(),
   lmstudioBaseUrl: z.union([z.string().url(), z.literal("")]).optional(),
   lmstudioModel: z.union([z.string().min(1), z.literal("")]).optional(),
+  lmstudioConcurrency: z
+    .union([
+      z.coerce.number().int().min(1).max(32),
+      z.literal(""),
+      z.literal(null),
+    ])
+    .optional(),
+  openrouterConcurrency: z
+    .union([
+      z.coerce.number().int().min(1).max(32),
+      z.literal(""),
+      z.literal(null),
+    ])
+    .optional(),
   remoteApiBaseUrl: z.union([z.string().url(), z.literal("")]).optional(),
   remoteApiModel: z.union([z.string().min(1), z.literal("")]).optional(),
   openrouterHttpReferer: z.union([z.string(), z.literal("")]).optional(),
@@ -125,6 +155,18 @@ export async function PATCH(request: Request) {
   if (d.lmstudioModel !== undefined) {
     data.lmstudioModel = toNull(d.lmstudioModel);
   }
+  if (d.lmstudioConcurrency !== undefined) {
+    data.lmstudioConcurrency =
+      d.lmstudioConcurrency === "" || d.lmstudioConcurrency === null
+        ? null
+        : d.lmstudioConcurrency;
+  }
+  if (d.openrouterConcurrency !== undefined) {
+    data.openrouterConcurrency =
+      d.openrouterConcurrency === "" || d.openrouterConcurrency === null
+        ? null
+        : d.openrouterConcurrency;
+  }
   if (d.remoteApiBaseUrl !== undefined) {
     data.remoteApiBaseUrl = toNull(d.remoteApiBaseUrl);
   }
@@ -138,11 +180,38 @@ export async function PATCH(request: Request) {
     data.openrouterAppTitle = toNull(d.openrouterAppTitle);
   }
   if (d.openrouterApiKey !== undefined) {
-    data.openrouterApiKey =
-      d.openrouterApiKey === "" ? null : d.openrouterApiKey;
+    if (d.openrouterApiKey === "") {
+      data.openrouterApiKey = null;
+    } else {
+      const key = normalizeApiKeyInput(d.openrouterApiKey);
+      if (!isPlausibleOpenRouterApiKey(key)) {
+        return NextResponse.json(
+          {
+            error:
+              "OpenRouter API key must be a short ASCII string starting with sk-or- or sk- (not an error log or stack trace).",
+          },
+          { status: 400 },
+        );
+      }
+      data.openrouterApiKey = key;
+    }
   }
   if (d.remoteApiKey !== undefined) {
-    data.remoteApiKey = d.remoteApiKey === "" ? null : d.remoteApiKey;
+    if (d.remoteApiKey === "") {
+      data.remoteApiKey = null;
+    } else {
+      const key = normalizeApiKeyInput(d.remoteApiKey);
+      if (!/^[\x20-\x7E]+$/.test(key) || key.length > 512) {
+        return NextResponse.json(
+          {
+            error:
+              "Remote API key must be plain ASCII only (not an error log or stack trace).",
+          },
+          { status: 400 },
+        );
+      }
+      data.remoteApiKey = key;
+    }
   }
 
   if (Object.keys(data).length > 0) {

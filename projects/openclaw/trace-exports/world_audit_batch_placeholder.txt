@@ -1,0 +1,3 @@
+Batch workflow audit (multi-target export).
+
+Per-task metadata includes the eval environment label and target_data_key. Full persona/world PDF text was not merged into this single file for this run. Use the task prompt, target label, and recorded workflow steps as the primary ground truth; use this section only for generic persona context if any appears in the task JSON elsewhere.

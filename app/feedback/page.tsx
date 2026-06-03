@@ -1,5 +1,6 @@
 import { FeedbackDashboard, type FeedbackRow } from "@/components/feedback-dashboard";
 import { filterRowsByProject } from "@/lib/filter-prompts-by-project";
+import { parseFeedbackPromptQualityRating } from "@/lib/feedback-prompt-quality-rating";
 import { filterGuidelinesForUi } from "@/lib/guideline-scope";
 import { prisma } from "@/lib/prisma";
 import {
@@ -107,6 +108,7 @@ export default async function FeedbackPage({
     createdById: r.createdById,
     createdByName: r.createdByName,
     createdByEmail: r.createdByEmail,
+    promptQualityRating: parseFeedbackPromptQualityRating(r.extra),
   }));
 
   return (

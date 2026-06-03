@@ -1,7 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { FeedbackPromptQualityRatingPill } from "@/components/feedback-prompt-quality-rating-pill";
 import { UserCoachingPanel } from "@/components/user-coaching-panel";
+import { UserFeedbackMetricsPanel } from "@/components/user-feedback-metrics-panel";
+import { UserWriterQualityFlagsPanel } from "@/components/user-writer-quality-flags-panel";
+import type { FeedbackPromptQualityRating } from "@/lib/feedback-prompt-quality-rating";
 import { UserDetailBackButton } from "@/components/user-detail-back-button";
 import {
   encodeUserKeyForPath,
@@ -25,6 +29,8 @@ import {
   classifyTaskLifecycleQaFlags,
   type TaskLifecycleQaFlagClassification,
 } from "@/lib/feedback-qa-flags";
+import { computeUserFeedbackMetrics } from "@/lib/user-feedback-metrics";
+import { loadWriterQualityFlagsForUserProfile } from "@/lib/writer-quality-analysis-user";
 
 type UserProfileRecordFilter = "all" | "prompts" | "feedback";
 
@@ -47,6 +53,8 @@ type FeedbackRow = {
   taskKey: string | null;
   createdAt: string;
   analyzedAt: string | null;
+  promptQualityRating: FeedbackPromptQualityRating | null;
+  extra: unknown;
 };
 
 type FlagInfo = TaskLifecycleQaFlagClassification;
@@ -380,22 +388,26 @@ export default async function UserDetailPage({
     promptStatusFilter !== defaultPromptStatus;
   const feedbackTaskRefs = collectFeedbackTaskRefs(feedbackEnv);
 
-  const [savedCoachingRow, globalPromptRefs] = await Promise.all([
-    prisma.userCoachingInsight.findUnique({
-      where: { userKey: canonicalUserKey },
-    }),
-    feedbackTaskRefs.length > 0
-      ? prisma.prompt.findMany({
-          where: {
-            OR: [
-              { sourceKey: { in: feedbackTaskRefs } },
-              { sourceId: { in: feedbackTaskRefs } },
-            ],
-          },
-          select: { sourceId: true, sourceKey: true, extra: true },
-        })
-      : Promise.resolve([]),
-  ]);
+  const [savedCoachingRow, globalPromptRefs, writerQualityFlags] =
+    await Promise.all([
+      prisma.userCoachingInsight.findUnique({
+        where: { userKey: canonicalUserKey },
+      }),
+      feedbackTaskRefs.length > 0
+        ? prisma.prompt.findMany({
+            where: {
+              OR: [
+                { sourceKey: { in: feedbackTaskRefs } },
+                { sourceId: { in: feedbackTaskRefs } },
+              ],
+            },
+            select: { sourceId: true, sourceKey: true, extra: true },
+          })
+        : Promise.resolve([]),
+      loadWriterQualityFlagsForUserProfile(parsed, {
+        contactEmail: secondaryEmail,
+      }),
+    ]);
   const initialSavedPayload = savedCoachingRow
     ? parseUserCoachingSavedPayload(savedCoachingRow.reportJson)
     : null;
@@ -418,6 +430,16 @@ export default async function UserDetailPage({
     feedbackEnv.length > 0
       ? Math.round((flaggedFeedback.length / feedbackEnv.length) * 1000) / 10
       : null;
+
+  const feedbackMetrics = computeUserFeedbackMetrics(
+    feedbackEnv.map((f) => ({ extra: f.extra })),
+  );
+  const metricsScopeNote =
+    envFilter !== "all" ||
+    recordFilter !== "all" ||
+    promptStatusFilter !== defaultPromptStatus
+      ? "Counts reflect current filters (environment, record type, prompt status)."
+      : undefined;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 px-5 py-14">
@@ -551,6 +573,15 @@ export default async function UserDetailPage({
           ) : null}
         </form>
       </section>
+
+      <UserFeedbackMetricsPanel
+        metrics={feedbackMetrics}
+        scopeNote={metricsScopeNote}
+      />
+
+      {writerQualityFlags ? (
+        <UserWriterQualityFlagsPanel flags={writerQualityFlags} />
+      ) : null}
 
       {filteredPrompts.length > 0 || filteredFeedback.length > 0 ? (
         <Suspense
@@ -753,6 +784,9 @@ export default async function UserDetailPage({
                     >
                       {scoreLabel(f.score)}
                     </span>
+                    {f.promptQualityRating ? (
+                      <FeedbackPromptQualityRatingPill rating={f.promptQualityRating} />
+                    ) : null}
                     {f.projectKey?.trim() ? (
                       <span className="rounded-full border border-sky-900/60 bg-sky-950/40 px-2 py-0.5 text-[11px] text-sky-300/90">
                         {f.projectKey}

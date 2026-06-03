@@ -60,7 +60,13 @@ describe("resolveCanonicalEnvId", () => {
     expect(resolveCanonicalEnvId("finance-lh-multi")).toBe("finance_lh");
   });
 
-  it("returns null for unmapped keys", () => {
+  it("maps tryouts export env keys", () => {
+    expect(resolveCanonicalEnvId("sre")).toBe("sre");
+    expect(resolveCanonicalEnvId("fos-hr")).toBe("fos_hr");
+    expect(resolveCanonicalEnvId("fos_hr")).toBe("fos_hr");
+  });
+
+  it("returns null for unknown keys", () => {
     expect(resolveCanonicalEnvId("custom-env")).toBe(null);
     expect(resolveCanonicalEnvId("")).toBe(null);
     expect(resolveCanonicalEnvId(null)).toBe(null);
@@ -74,8 +80,11 @@ describe("envMatchesFilter", () => {
     expect(envMatchesFilter("other", filter)).toBe(false);
   });
 
-  it("treats unmapped as non-canonical keys", () => {
-    expect(envMatchesFilter("totally-custom", "unmapped")).toBe(true);
+  it("treats unmapped as missing env_key only", () => {
+    expect(envMatchesFilter(null, "unmapped")).toBe(true);
+    expect(envMatchesFilter("", "unmapped")).toBe(true);
+    expect(envMatchesFilter("fos-hr", "unmapped")).toBe(false);
+    expect(envMatchesFilter("totally-custom", "unmapped")).toBe(false);
     expect(envMatchesFilter("quickbooks", "unmapped")).toBe(false);
   });
 });
@@ -94,7 +103,7 @@ describe("getEnvironmentLabel", () => {
 describe("getEnvFilterShortLabel / getEnvFilterDescription", () => {
   it("describes filters for UI", () => {
     expect(getEnvFilterShortLabel("all")).toBe("All environments");
-    expect(getEnvFilterShortLabel("unmapped")).toBe("Unmapped");
+    expect(getEnvFilterShortLabel("unmapped")).toBe("No env key");
     expect(
       getEnvFilterShortLabel({ kind: "raw_env", normalized: "x", label: "X" }),
     ).toBe("X");
@@ -106,19 +115,27 @@ describe("getEnvFilterShortLabel / getEnvFilterDescription", () => {
 });
 
 describe("buildEnvFilterOptionsFromRows", () => {
-  it("includes canonical envs present, raw keys, and unmapped when needed", () => {
+  it("includes canonical envs, raw keys for unknown slugs, and unmapped only when env is empty", () => {
     const opts = buildEnvFilterOptionsFromRows(
       [
         { envKey: "qb", projectKey: "p1" },
-        { envKey: "custom", projectKey: "p1" },
+        { envKey: "fos-hr", projectKey: "p1" },
+        { envKey: "custom-env", projectKey: "p1" },
         { envKey: null, projectKey: "p1" },
       ],
       "all",
     );
     expect(opts[0]).toBe("all");
     expect(opts).toContain("quickbooks");
+    expect(opts).toContain("fos_hr");
     expect(opts).toContain("unmapped");
-    expect(opts.some((o) => typeof o === "object" && o.kind === "raw_env")).toBe(true);
+    expect(opts.some((o) => typeof o === "object" && o.kind === "raw_env")).toBe(
+      true,
+    );
+    const rawCustom = opts.find(
+      (o) => typeof o === "object" && o.kind === "raw_env" && o.normalized === "custom-env",
+    );
+    expect(rawCustom).toBeTruthy();
   });
 
   it("scopes by project filter", () => {

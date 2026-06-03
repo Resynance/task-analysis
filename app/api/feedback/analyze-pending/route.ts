@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeFeedbackAgainstGuidelines } from "@/lib/analyze-feedback";
 import type { BatchStreamEvent } from "@/lib/batch-analyze-stream";
-import { assertLlmConfigured, resolveLlmConfig } from "@/lib/llm-config";
+import {
+  assertLlmConfigured,
+  getLlmBatchConcurrency,
+  resolveLlmConfig,
+} from "@/lib/llm-config";
+import { forEachWithConcurrency } from "@/lib/run-with-concurrency";
 import { prisma } from "@/lib/prisma";
 import { filterRowsByProject } from "@/lib/filter-prompts-by-project";
 import { envMatchesFilter, parseEnvFilter } from "@/lib/task-environment";
@@ -72,6 +77,8 @@ export async function POST(request: Request) {
   rows = filterRowsByProject(rows, projectFilter);
   rows = rows.filter((r) => envMatchesFilter(r.envKey, envFilter));
 
+  const batchConcurrency = getLlmBatchConcurrency(llmConfig);
+
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -85,62 +92,66 @@ export async function POST(request: Request) {
 
         let okCount = 0;
         let failCount = 0;
+        let completedCount = 0;
 
-        for (let i = 0; i < rows.length; i++) {
-          if (signal.aborted) {
-            write({
-              type: "cancelled",
-              processedSoFar: i,
-              okCount,
-              failCount,
-            });
-            break;
-          }
+        const { aborted } = await forEachWithConcurrency(
+          rows,
+          batchConcurrency,
+          async (row) => {
+            try {
+              const result = await analyzeFeedbackAgainstGuidelines(
+                {
+                  feedbackBody: row.body,
+                  guidelineContent: guideline.content,
+                  extraInstructions: parsed.data.extraInstructions,
+                },
+                llmConfig,
+              );
+              await prisma.feedback.update({
+                where: { id: row.id },
+                data: {
+                  guidelineId: guideline.id,
+                  score: result.score,
+                  rationale: result.rationale,
+                  analyzedAt: new Date(),
+                },
+              });
+              okCount += 1;
+              completedCount += 1;
+              write({
+                type: "progress",
+                index: completedCount,
+                total: rows.length,
+                id: row.id,
+                ok: true,
+                sourceKey: row.taskKey?.trim() || row.sourceFeedbackId || null,
+              });
+            } catch (err) {
+              failCount += 1;
+              completedCount += 1;
+              write({
+                type: "progress",
+                index: completedCount,
+                total: rows.length,
+                id: row.id,
+                ok: false,
+                sourceKey: row.taskKey?.trim() || row.sourceFeedbackId || null,
+                error:
+                  err instanceof Error ? err.message : "Analysis failed",
+              });
+            }
+          },
+          { signal },
+        );
 
-          const row = rows[i];
-          try {
-            const result = await analyzeFeedbackAgainstGuidelines(
-              {
-                feedbackBody: row.body,
-                guidelineContent: guideline.content,
-                extraInstructions: parsed.data.extraInstructions,
-              },
-              llmConfig,
-            );
-            await prisma.feedback.update({
-              where: { id: row.id },
-              data: {
-                guidelineId: guideline.id,
-                score: result.score,
-                rationale: result.rationale,
-                analyzedAt: new Date(),
-              },
-            });
-            okCount += 1;
-            write({
-              type: "progress",
-              index: i + 1,
-              total: rows.length,
-              id: row.id,
-              ok: true,
-              sourceKey: row.taskKey?.trim() || row.sourceFeedbackId || null,
-            });
-          } catch (err) {
-            failCount += 1;
-            write({
-              type: "progress",
-              index: i + 1,
-              total: rows.length,
-              id: row.id,
-              ok: false,
-              sourceKey: row.taskKey?.trim() || row.sourceFeedbackId || null,
-              error:
-                err instanceof Error ? err.message : "Analysis failed",
-            });
-          }
-        }
-
-        if (!signal.aborted) {
+        if (aborted) {
+          write({
+            type: "cancelled",
+            processedSoFar: completedCount,
+            okCount,
+            failCount,
+          });
+        } else {
           write({
             type: "complete",
             processed: rows.length,

@@ -1,23 +1,83 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  OPENCLAW_JSON_WORLD_EXAMPLE_NAME,
+  OPENCLAW_JSON_WORLD_EXAMPLE_URL,
+  type OpenclawWorldBodyFormat,
+} from "@/lib/openclaw-world-body";
 
 type WorldListItem = {
   id: string;
   name: string;
+  bodyFormat: string;
   updatedAt: string;
 };
 
 const NEW_SENTINEL = "__new__";
+
+function parseBodyForEditor(
+  body: string,
+  format: OpenclawWorldBodyFormat,
+): { body: string; error: string | null } {
+  if (format !== "json") {
+    return { body, error: null };
+  }
+  const trimmed = body.trim();
+  if (!trimmed) {
+    return { body: "{}", error: null };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return {
+        body,
+        error: "JSON body must be an object (not an array or primitive).",
+      };
+    }
+    return { body: JSON.stringify(parsed, null, 2), error: null };
+  } catch {
+    return { body, error: "Body is not valid JSON." };
+  }
+}
+
+function buildSavePayload(
+  name: string,
+  body: string,
+  bodyFormat: OpenclawWorldBodyFormat,
+): { name: string; body: string | Record<string, unknown>; bodyFormat: OpenclawWorldBodyFormat } | { error: string } {
+  if (bodyFormat === "json") {
+    const trimmed = body.trim();
+    if (!trimmed) {
+      return { name, body: {}, bodyFormat };
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return { error: "JSON body must be an object (not an array or primitive)." };
+      }
+      return {
+        name,
+        body: parsed as Record<string, unknown>,
+        bodyFormat,
+      };
+    } catch {
+      return { error: "Fix JSON syntax before saving." };
+    }
+  }
+  return { name, body, bodyFormat };
+}
 
 export function OpenclawWorldsPanel() {
   const [worlds, setWorlds] = useState<WorldListItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
+  const [bodyFormat, setBodyFormat] = useState<OpenclawWorldBodyFormat>("text");
   const [listLoading, setListLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [exampleBusy, setExampleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const inputClass =
@@ -63,10 +123,16 @@ export function OpenclawWorldsPanel() {
       id: string;
       name: string;
       body: string;
+      bodyFormat: string;
     };
+    const format: OpenclawWorldBodyFormat =
+      row.bodyFormat === "json" ? "json" : "text";
+    const edited = parseBodyForEditor(row.body, format);
     setEditingId(row.id);
     setName(row.name);
-    setBody(row.body);
+    setBodyFormat(format);
+    setBody(edited.body);
+    if (edited.error) setError(edited.error);
   }, []);
 
   function onSelectWorld(value: string) {
@@ -75,9 +141,51 @@ export function OpenclawWorldsPanel() {
       setEditingId(null);
       setName("");
       setBody("");
+      setBodyFormat("text");
       return;
     }
     void loadWorld(value);
+  }
+
+  function onBodyFormatChange(next: OpenclawWorldBodyFormat) {
+    setError(null);
+    if (next === bodyFormat) return;
+    if (next === "json") {
+      const trimmed = body.trim();
+      if (!trimmed) {
+        setBody("{}");
+      } else {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            !Array.isArray(parsed)
+          ) {
+            setBody(JSON.stringify(parsed, null, 2));
+          } else {
+            setBody(
+              JSON.stringify({ content: trimmed }, null, 2),
+            );
+          }
+        } catch {
+          setBody(
+            JSON.stringify({ content: trimmed }, null, 2),
+          );
+        }
+      }
+    }
+    setBodyFormat(next);
+  }
+
+  function onFormatJson() {
+    setError(null);
+    const result = parseBodyForEditor(body, "json");
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setBody(result.body);
   }
 
   async function onSave() {
@@ -86,6 +194,12 @@ export function OpenclawWorldsPanel() {
       setError("Enter a name before saving.");
       return;
     }
+    const payload = buildSavePayload(trimmedName, body, bodyFormat);
+    if ("error" in payload) {
+      setError(payload.error);
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
@@ -93,7 +207,7 @@ export function OpenclawWorldsPanel() {
         const res = await fetch(`/api/special-projects/openclaw/worlds/${editingId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: trimmedName, body }),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -104,7 +218,7 @@ export function OpenclawWorldsPanel() {
         const res = await fetch("/api/special-projects/openclaw/worlds", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: trimmedName, body }),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -134,7 +248,66 @@ export function OpenclawWorldsPanel() {
     setEditingId(null);
     setName("");
     setBody("");
+    setBodyFormat("text");
     await refreshList();
+  }
+
+  async function onLoadExampleManifest() {
+    setError(null);
+    setExampleBusy(true);
+    try {
+      const res = await fetch(OPENCLAW_JSON_WORLD_EXAMPLE_URL);
+      if (!res.ok) {
+        setError(`Could not load example manifest (${res.status}).`);
+        return;
+      }
+      const parsed: unknown = await res.json();
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        Array.isArray(parsed)
+      ) {
+        setError("Example manifest is not a JSON object.");
+        return;
+      }
+      setBodyFormat("json");
+      setBody(JSON.stringify(parsed, null, 2));
+      if (!name.trim()) {
+        setName(OPENCLAW_JSON_WORLD_EXAMPLE_NAME);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load example.");
+    } finally {
+      setExampleBusy(false);
+    }
+  }
+
+  async function onImportJsonFile(file: File | null) {
+    setError(null);
+    if (!file) return;
+    setExampleBusy(true);
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        Array.isArray(parsed)
+      ) {
+        setError("Imported file must contain a JSON object at the top level.");
+        return;
+      }
+      setBodyFormat("json");
+      setBody(JSON.stringify(parsed, null, 2));
+      if (!name.trim()) {
+        const base = file.name.replace(/\.json$/i, "").trim();
+        if (base) setName(base);
+      }
+    } catch {
+      setError("Could not parse JSON file.");
+    } finally {
+      setExampleBusy(false);
+    }
   }
 
   async function onWorldsPdf(file: File | null) {
@@ -155,6 +328,7 @@ export function OpenclawWorldsPanel() {
       }
       if (typeof data.text === "string") {
         setBody(data.text);
+        setBodyFormat("text");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "PDF import failed");
@@ -169,7 +343,7 @@ export function OpenclawWorldsPanel() {
     <section className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-6">
       <h2 className="text-lg font-semibold text-zinc-100">Worlds</h2>
       <p className="mt-2 text-sm text-zinc-400">
-        Save world reference text in the app database for reuse. On{" "}
+        Save world reference text or structured JSON in the app database for reuse. On{" "}
         <a
           href="/special-projects/openclaw/analyze"
           className="text-amber-200/90 underline-offset-4 hover:text-amber-100 hover:underline"
@@ -192,7 +366,9 @@ export function OpenclawWorldsPanel() {
             <option value={NEW_SENTINEL}>New world…</option>
             {worlds.map((w) => (
               <option key={w.id} value={w.id}>
-                {w.name} — {new Date(w.updatedAt).toLocaleString()}
+                {w.name}
+                {w.bodyFormat === "json" ? " (JSON)" : ""} —{" "}
+                {new Date(w.updatedAt).toLocaleString()}
               </option>
             ))}
           </select>
@@ -209,6 +385,36 @@ export function OpenclawWorldsPanel() {
         />
       </label>
 
+      <fieldset className="mt-4">
+        <legend className="text-sm text-zinc-300">Body format</legend>
+        <div className="mt-2 flex flex-wrap gap-4 text-sm text-zinc-200">
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="radio"
+              name="openclaw-world-body-format"
+              checked={bodyFormat === "text"}
+              onChange={() => onBodyFormatChange("text")}
+            />
+            Plain text
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="radio"
+              name="openclaw-world-body-format"
+              checked={bodyFormat === "json"}
+              onChange={() => onBodyFormatChange("json")}
+            />
+            JSON object
+          </label>
+        </div>
+        <p className="mt-1 text-xs text-zinc-500">
+          JSON mode accepts an OpenClaw manifest object (
+          <code className="text-zinc-400">filesystem-generation-openclaw/v1</code>
+          ) in the editor, via file import, or in the API{" "}
+          <code className="text-zinc-400">body</code> field. Stored pretty-printed for audits.
+        </p>
+      </fieldset>
+
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <label className="text-sm text-zinc-300">
           <span className="sr-only">PDF file</span>
@@ -223,6 +429,35 @@ export function OpenclawWorldsPanel() {
         {pdfBusy ? (
           <span className="text-sm text-zinc-500">Reading PDF…</span>
         ) : null}
+        {bodyFormat === "json" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => void onLoadExampleManifest()}
+              disabled={exampleBusy}
+              className="rounded-lg border border-amber-800/60 px-3 py-1.5 text-sm text-amber-100/90 hover:bg-amber-950/40 disabled:opacity-50"
+            >
+              {exampleBusy ? "Loading…" : "Load example manifest"}
+            </button>
+            <label className="text-sm text-zinc-300">
+              <span className="sr-only">JSON manifest file</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                disabled={exampleBusy}
+                onChange={(e) => void onImportJsonFile(e.target.files?.[0] ?? null)}
+                className="text-sm text-zinc-400 file:mr-3 file:rounded-lg file:border file:border-zinc-600 file:bg-zinc-900 file:px-3 file:py-1.5 file:text-sm file:text-zinc-200 hover:file:border-amber-700/60"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onFormatJson}
+              className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800"
+            >
+              Format JSON
+            </button>
+          </>
+        ) : null}
       </div>
 
       {error ? (
@@ -235,7 +470,11 @@ export function OpenclawWorldsPanel() {
         value={body}
         onChange={(e) => setBody(e.target.value)}
         rows={8}
-        placeholder="World reference text — paste, type, or import from PDF."
+        placeholder={
+          bodyFormat === "json"
+            ? '{\n  "schema_version": "filesystem-generation-openclaw/v1",\n  "contents": { … }\n}'
+            : "World reference text — paste, type, or import from PDF."
+        }
         className={`${inputClass} mt-4 min-h-[160px] font-mono text-xs`}
       />
 

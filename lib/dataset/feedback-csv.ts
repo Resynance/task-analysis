@@ -29,18 +29,38 @@ export type FeedbackCsvRow = {
 const SAMPLES_DIR = "samples";
 
 /**
- * `feedback/samples/*.csv` (safe fixtures for clones) plus one nested level
- * `feedback/<project>/*.csv`. Top-level `feedback/*.csv` is intentionally not
- * listed here so real exports stay local-only (see `.gitignore`).
+ * Absolute path to the `feedback/` tree used for ingest.
+ *
+ * When the process cwd is a parent folder (e.g. multi-root `GitHub/` while the app lives in
+ * `GitHub/task-analysis/`), `process.cwd()/feedback` alone would miss exports under
+ * `task-analysis/feedback/`.
  */
-export function listFeedbackCsvFiles(): string[] {
-  const dir = path.join(process.cwd(), "feedback");
+export function resolveFeedbackRootAbsolute(): string {
+  const cwd = process.cwd();
+  const primary = path.join(cwd, "feedback");
+  const nested = path.join(cwd, "task-analysis", "feedback");
+  if (path.basename(cwd) === "task-analysis") {
+    return primary;
+  }
+  if (existsSync(nested)) {
+    return nested;
+  }
+  return primary;
+}
+
+/**
+ * `feedback/*.csv` (export drops), `feedback/samples/*.csv` (tracked fixtures), and
+ * `feedback/<project>/*.csv` (per-project exports). Deeper nesting is not scanned.
+ */
+export function listFeedbackCsvFilesUnderRoot(feedbackRootDir: string): string[] {
+  const dir = feedbackRootDir;
   if (!existsSync(dir)) return [];
   const out: string[] = [];
   const entries = readdirSync(dir, { withFileTypes: true });
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isFile() && e.name.toLowerCase().endsWith(".csv")) {
+      out.push(full);
       continue;
     }
     if (!e.isDirectory()) continue;
@@ -72,17 +92,26 @@ export function listFeedbackCsvFiles(): string[] {
   return out;
 }
 
+export function listFeedbackCsvFiles(): string[] {
+  return listFeedbackCsvFilesUnderRoot(resolveFeedbackRootAbsolute());
+}
+
 /**
  * Project slug always comes from the **filesystem** (not CSV rows):
  * - `feedback/<project>/<env>.csv` → project = folder name, env = file basename
  * - `feedback/samples/<name>.csv` → project = `samples`, env = file basename
+ * - `feedback/<name>.csv` (top-level export) → project and env = file stem (lower case)
+ *
+ * @param feedbackRootDir — Defaults to {@link resolveFeedbackRootAbsolute}; override in tests.
  */
-export function projectAndEnvFromFeedbackCsvPath(filePath: string): {
+export function projectAndEnvFromFeedbackCsvPath(
+  filePath: string,
+  feedbackRootDir: string = resolveFeedbackRootAbsolute(),
+): {
   projectKey: string;
   envKey: string;
 } {
-  const feedbackRoot = path.join(process.cwd(), "feedback");
-  const rel = path.relative(feedbackRoot, filePath);
+  const rel = path.relative(feedbackRootDir, filePath);
   const segments = rel.split(path.sep).filter(Boolean);
   const base = path.basename(filePath, path.extname(filePath)).trim();
   const envKey = base || "unknown";

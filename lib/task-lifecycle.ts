@@ -5,6 +5,17 @@
 
 const PRODUCTION = "production";
 
+export function isProductionTaskLifecycleStatus(
+  status: string | null | undefined,
+): boolean {
+  return (status?.trim().toLowerCase() ?? "") === PRODUCTION;
+}
+
+/** Whether imported prompt `extra` is explicitly production lifecycle. */
+export function isProductionLifecycleFromPromptExtra(extra: unknown): boolean {
+  return isProductionTaskLifecycleStatus(getTaskLifecycleStatusFromExtra(extra));
+}
+
 export function getTaskLifecycleStatusFromExtra(
   extra: unknown,
 ): string | null {

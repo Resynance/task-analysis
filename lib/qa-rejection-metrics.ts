@@ -53,6 +53,18 @@ function reviewerGroupKey(row: FeedbackRowForQaMetrics): string {
   return "unknown";
 }
 
+/** Canonical user keys for matching a feedback row's QA reviewer (`createdBy*`). */
+export function reviewerMatchKeys(row: FeedbackRowForQaMetrics): Set<string> {
+  const keys = new Set<string>();
+  const id = row.createdById?.trim();
+  if (id) keys.add(`id:${id.toLowerCase()}`);
+  const email = row.createdByEmail?.trim().toLowerCase();
+  if (email) keys.add(`email:${email}`);
+  const name = row.createdByName?.trim();
+  if (name) keys.add(`name:${name.toLowerCase()}`);
+  return keys;
+}
+
 function tallyOutcome(
   counts: { approved: number; rejected: number; unknown: number },
   outcome: FeedbackQaOutcome,

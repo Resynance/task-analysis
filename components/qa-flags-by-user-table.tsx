@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { QaFlagUserRow } from "@/lib/feedback-qa-flags";
-import { userProfileHrefFromQaGroupKey } from "@/lib/users-directory";
+import { userProfileHrefFromQaGroupKey } from "@/lib/users-directory-keys";
 
 type SortKey = "label" | "total" | "flagged" | "escalated" | "bugged" | "rate";
 

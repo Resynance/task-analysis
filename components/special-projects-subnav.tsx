@@ -17,6 +17,11 @@ const items = [
     label: "Writer pre-check",
     id: "openclaw-writer-precheck",
   },
+  {
+    href: "/special-projects/openclaw/issue-tracker",
+    label: "Issue tracker",
+    id: "openclaw-issue-tracker",
+  },
 ] as const;
 
 export type SpecialProjectsOpenclawNav = (typeof items)[number]["id"];

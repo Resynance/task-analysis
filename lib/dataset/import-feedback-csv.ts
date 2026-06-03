@@ -65,7 +65,7 @@ export async function ingestFeedbackFromFeedbackDirectory(
       skipped: 0,
       duplicatesDropped: 0,
       message:
-        "No feedback CSVs found. Add `feedback/samples/*.csv` (tracked fixtures) or `feedback/<project>/*.csv` (local exports; not committed — see `.gitignore`).",
+        "No feedback CSVs found. Add `feedback/*.csv` (export drops), `feedback/samples/*.csv` (tracked fixtures), or `feedback/<project>/*.csv` (local exports; see `.gitignore`).",
     };
   }
 

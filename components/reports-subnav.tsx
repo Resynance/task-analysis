@@ -5,10 +5,38 @@ const items = [
   { href: "/reports/dataset-qa", label: "Dataset Q&A", id: "dataset-qa" },
   { href: "/reports/pruned-analysis", label: "Pruned analysis", id: "pruned" },
   { href: "/reports/combined", label: "Combined", id: "combined" },
+  { href: "/reports/new-users", label: "New users", id: "new-users" },
+  {
+    href: "/reports/new-users-feedback",
+    label: "New users · QA feedback",
+    id: "new-users-feedback",
+  },
+  { href: "/reports/top-prompts", label: "Top prompts", id: "top-prompts" },
+  { href: "/reports/pass-at-k", label: "Pass@k", id: "pass-at-k" },
+  {
+    href: "/reports/finance-long-horizon-lifecycle",
+    label: "Finance LH lifecycle",
+    id: "finance-long-horizon-lifecycle",
+  },
+  {
+    href: "/reports/finance-long-horizon-workload",
+    label: "Finance LH workload",
+    id: "finance-long-horizon-workload",
+  },
 ] as const;
 
 export function ReportsSubnav(props: {
-  active: "insights" | "dataset-qa" | "pruned" | "combined";
+  active:
+    | "insights"
+    | "dataset-qa"
+    | "pruned"
+    | "combined"
+    | "new-users"
+    | "new-users-feedback"
+    | "top-prompts"
+    | "pass-at-k"
+    | "finance-long-horizon-lifecycle"
+    | "finance-long-horizon-workload";
 }) {
   return (
     <div className="mx-auto mt-6 flex w-full max-w-5xl flex-wrap gap-2 px-5">

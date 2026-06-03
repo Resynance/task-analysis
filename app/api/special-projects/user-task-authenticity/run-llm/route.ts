@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { analyzeUserTaskAuthenticity } from "@/lib/user-task-authenticity-analysis";
+import {
+  analyzeUserTaskAuthenticity,
+  parseUserTaskAuthenticityUserIds,
+} from "@/lib/user-task-authenticity-analysis";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +21,15 @@ function parseAht(raw: unknown): string | null {
   return typeof body.aht === "string" && body.aht.trim() ? body.aht.trim() : null;
 }
 
+function parseUserIds(raw: unknown): string[] | undefined {
+  const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (!Array.isArray(body.userIds)) return undefined;
+  const userIds = parseUserTaskAuthenticityUserIds(
+    body.userIds.filter((id): id is string => typeof id === "string"),
+  );
+  return userIds.length > 0 ? userIds : undefined;
+}
+
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as unknown;
   const models = parseModels(body);
@@ -32,6 +44,7 @@ export async function POST(request: Request) {
     runLlm: true,
     models,
     aht: parseAht(body),
+    userIds: parseUserIds(body),
   });
   return NextResponse.json(analysis);
 }

@@ -1,0 +1,6 @@
+{
+  "portal_project_id": "your-portal-project-uuid",
+  "team_id": "your-team-uuid",
+  "supabase_url": "https://your-project-ref.supabase.co",
+  "supabase_anon_key": "your-publishable-anon-jwt"
+}

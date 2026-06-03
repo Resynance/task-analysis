@@ -62,11 +62,77 @@ next-env.d.ts
 /Prompts/**
 !/Prompts/.gitkeep
 
-# Entire `projects/` tree — local special-project exports, scripts, and paths (not for public clone).
-/projects/**
-!/projects/.gitkeep
+# projects/ — private repo: track scripts, config, briefs; exclude runtime data only.
+# Deny patterns are mirrored in tooling/project-data-ignore-patterns.mjs and check-push-data.
+/projects/**/__pycache__/
+/projects/**/.venv*/
+/projects/**/.DS_Store
+/projects/**/.env*
+/projects/**/.fleet_cookie*
+/projects/**/.portal_cookie*
+/projects/**/.har_*
+/projects/**/.har_headers_run/
+/projects/**/debug_*
+/projects/**/*.har
+/projects/**/*.sqlite
+/projects/**/*.sqlite-journal
+/projects/**/*.csv
+/projects/**/*.log
+/projects/**/fleet-tasks/
+/projects/**/snapshot.json
+/projects/**/added-users.json
+/projects/**/expert-task-stats.json
+/projects/**/user-statuses.json
+/projects/**/results.json
+/projects/**/*-reports.json
+/projects/**/recent-tasks-feedback-analysis.json
+/projects/fleet-graded-assessments/*.json
+/projects/**/slackdump-archive/
+/projects/**/workflow-steps-by-task/
+/projects/**/workflow-steps-by-task-last-*/
+/projects/**/reports/
+/projects/**/reports.*/
+/projects/**/openclaw-audit-reports/
+/projects/pm/**/task_*/
+/projects/**/run*.json
+/projects/**/tasks_created_after_export*
+/projects/**/tasks_last_*
+/projects/**/tasks_*.json
+/projects/**/__uploads/
 
-# Repo-root `users/` — local user exports and tokens (not `app/users` routes).
+# Slack archives, uploads, and media (anywhere in the repo)
+**/slackdump-archive/
+**/slackdump-refresh-test/
+**/__uploads/
+*.mp4
+*.mov
+*.m4v
+*.webm
+
+# Repo-root feature data (app code lives under app/ and lib/)
+/mentorship/**
+/weekly-slack-summary/**
+/writer-quality-analysis/**
+/ext-fleet-environment-qa/slackdump-archive/**
+/ext-fleet-environment-qa/export/**
+/channels-*.json
+/.playwright-mcp/
+
+# Extra projects/ data patterns
+/projects/**/*.pdf
+/projects/**/*.html
+/projects/**/conversation.json
+/projects/**/skills-discussion.json
+/projects/**/tasks.json
+/projects/**/production_tasks*
+/projects/**/channels-*.json
+/projects/**/fleet_task_rsc_defaults.json
+/projects/openclaw/trace-exports/openclaw_portal_defaults.json
+/projects/pm/**/_*
+/projects/pm/**/sessions.txt
+/projects/fleet-graded-assessments/**
+
+# Repo-root `users/` — Fleet user exports (PII); not `app/users` routes.
 /users/**
 !/users/.gitkeep
 
@@ -75,8 +141,7 @@ next-env.d.ts
 !/feedback/samples/
 !/feedback/samples/*.csv
 
-# Local scripts, prompt status dumps, and sensitive scenario payloads (not for public clone).
-/scripts/
+# Sensitive scenario payloads and local prompt-status dumps.
 /all-prompts-status/
 /all_prompt_status/
 /scenarios/fos-code.json

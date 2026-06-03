@@ -1,7 +1,13 @@
 import { z } from "zod";
 import type { PromptScore } from "@/generated/prisma/enums";
+import { extractScoredAnalysisJsonObject } from "@/lib/extract-outer-json-object";
 import type { ResolvedLlmConfig } from "@/lib/llm-config";
-import { chatCompletionCreateAudited, getChatModel } from "@/lib/llm";
+import { supportsChatJsonObjectResponseFormat } from "@/lib/llm-config";
+import {
+  chatCompletionCreateAudited,
+  getChatCompletionMessageText,
+  getChatModel,
+} from "@/lib/llm";
 
 /**
  * LLM scoring of **feedback** rows (quality / usefulness tiers) for dashboards and batch jobs.
@@ -18,15 +24,6 @@ const scoreMap: Record<z.infer<typeof analysisSchema>["score"], PromptScore> = {
   average: "AVERAGE",
   poor: "POOR",
 };
-
-function extractJsonObject(text: string): string {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error("Model did not return a JSON object");
-  }
-  return text.slice(start, end + 1);
-}
 
 export async function analyzeFeedbackAgainstGuidelines(
   input: {
@@ -46,7 +43,7 @@ Given GUIDELINES and FEEDBACK, assign exactly one quality tier:
 - average: partially useful feedback with some clarity/actionability gaps
 - poor: vague, non-actionable, contradictory, or misaligned feedback
 
-Respond with exactly one JSON object and no markdown:
+Respond with exactly one JSON object — no markdown, no text before or after:
 {"score":"excellent"|"average"|"poor","rationale":"<brief justification>"}`;
 
   const extra = input.extraInstructions?.trim();
@@ -61,15 +58,21 @@ Respond with exactly one JSON object and no markdown:
     {
       model,
       temperature: 0.2,
+      max_tokens: 2048,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
+      ...(supportsChatJsonObjectResponseFormat(llmConfig)
+        ? { response_format: { type: "json_object" as const } }
+        : {}),
     },
   );
 
-  const raw = completion.choices[0]?.message?.content?.trim() ?? "";
+  const raw = getChatCompletionMessageText(completion.choices[0]?.message);
   if (!raw) throw new Error("Empty response from language model");
-  const parsed = analysisSchema.parse(JSON.parse(extractJsonObject(raw)));
+  const parsed = analysisSchema.parse(
+    JSON.parse(extractScoredAnalysisJsonObject(raw)),
+  );
   return { score: scoreMap[parsed.score], rationale: parsed.rationale, raw };
 }

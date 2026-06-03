@@ -16,7 +16,7 @@ export default function ReportsHomePage() {
         </p>
       </header>
 
-      <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Link
           href="/reports/insights"
           className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
@@ -54,6 +54,68 @@ export default function ReportsHomePage() {
           <h2 className="text-lg font-semibold text-zinc-100">Combined</h2>
           <p className="mt-2 text-sm text-zinc-400">
             Comprehensive report that combines Insights + Pruned Analysis.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/new-users"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">New users</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Writers from the onboard CSV (joined within 14 days): task counts and POOR-task themes.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/new-users-feedback"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">New users · QA feedback</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            QA feedback on new writers&apos; tasks (any lifecycle), with LLM coaching for
+            reviewers.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/top-prompts"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Top prompts</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Production tasks ranked by pass@k, Excellent rubric, and QA Top 10% — pass@k + Excellent
+            can qualify without QA.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/pass-at-k"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Pass@k</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Pass@k difficulty (1 − Fleet pass rate) per prompt — lower is better.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/finance-long-horizon-lifecycle"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Finance LH lifecycle</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Tasks per lifecycle status, broken out by environment for finance long horizon.
+          </p>
+        </Link>
+
+        <Link
+          href="/reports/finance-long-horizon-workload"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Finance LH workload</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Author distribution on finance-lh since May 14 — created vs production, with PDF export.
           </p>
         </Link>
       </section>

@@ -11,6 +11,7 @@ import {
   resolvePromptsJsonPath,
   type TaskRow,
 } from "@/lib/dataset/prompts-json";
+import { syncUsersFromPromptImportRows } from "@/lib/users-json-sync";
 
 const DATASET_GUIDELINE_NAME = DATASET_IMPORTED_TASKS_GUIDELINE_NAME;
 
@@ -33,11 +34,11 @@ async function getOrCreateDatasetGuideline(
   return created.id;
 }
 
-type TaskRowWithProject = { row: TaskRow; projectKey: string };
+export type ImportedPromptTaskRow = { row: TaskRow; projectKey: string };
 
 async function upsertTaskRows(
   prisma: PrismaClient,
-  rows: TaskRowWithProject[],
+  rows: ImportedPromptTaskRow[],
   guidelineId: string,
 ): Promise<{ synced: number; skipped: number }> {
   let synced = 0;
@@ -89,6 +90,20 @@ async function upsertTaskRows(
   return { synced, skipped };
 }
 
+export async function upsertImportedPromptTaskRows(
+  prisma: PrismaClient,
+  rows: ImportedPromptTaskRow[],
+): Promise<{ synced: number; skipped: number; guidelineId: string }> {
+  const guidelineId = await getOrCreateDatasetGuideline(prisma);
+  const { synced, skipped } = await upsertTaskRows(prisma, rows, guidelineId);
+  return { synced, skipped, guidelineId };
+}
+
+export type SkippedPromptImportFile = {
+  filePath: string;
+  reason: string;
+};
+
 export type ImportPromptsResult = {
   /** Legacy single-file path when using one-file import only */
   filePath: string | null;
@@ -97,6 +112,10 @@ export type ImportPromptsResult = {
   skipped: number;
   /** Duplicate task ids dropped when merging multiple JSON/CSV files (first wins). */
   duplicatesDropped: number;
+  /** JSON/CSV files that were not task exports (e.g. pass@k metrics) — ingest continues. */
+  skippedFiles: SkippedPromptImportFile[];
+  usersAdded: number;
+  usersUpdated: number;
   message: string;
 };
 
@@ -109,23 +128,51 @@ function parsePromptImportFile(filePath: string): TaskRow[] {
 
 function mergeRowsDedupeById(
   filePaths: string[],
-): { rows: TaskRowWithProject[]; duplicatesDropped: number } {
+): {
+  rows: TaskRowWithProject[];
+  duplicatesDropped: number;
+  skippedFiles: SkippedPromptImportFile[];
+} {
   const byId = new Map<string, TaskRowWithProject>();
   let duplicatesDropped = 0;
+  const skippedFiles: SkippedPromptImportFile[] = [];
 
   for (const filePath of filePaths) {
     const projectKey = projectKeyFromPromptImportPath(filePath);
-    const parsed = parsePromptImportFile(filePath);
+    let parsed: TaskRow[];
+    try {
+      parsed = parsePromptImportFile(filePath);
+    } catch (e) {
+      skippedFiles.push({
+        filePath,
+        reason: e instanceof Error ? e.message : String(e),
+      });
+      continue;
+    }
     for (const row of parsed) {
-      if (byId.has(row.id)) {
-        duplicatesDropped += 1;
-      } else {
+      const existing = byId.get(row.id);
+      if (!existing) {
         byId.set(row.id, { row, projectKey });
+        continue;
+      }
+      const existingEnv = existing.row.eval_task_versions?.env_key?.trim();
+      const newEnv = row.eval_task_versions?.env_key?.trim();
+      if (!existingEnv && newEnv) {
+        byId.set(row.id, { row, projectKey });
+      } else {
+        duplicatesDropped += 1;
       }
     }
   }
 
-  return { rows: [...byId.values()], duplicatesDropped };
+  const rows = [...byId.values()];
+  if (rows.length === 0 && filePaths.length > 0 && skippedFiles.length === filePaths.length) {
+    const summary = skippedFiles
+      .map((s) => `${path.basename(s.filePath)}: ${s.reason}`)
+      .join("; ");
+    throw new Error(`No prompt task rows could be imported. ${summary}`);
+  }
+  return { rows, duplicatesDropped, skippedFiles };
 }
 
 /**
@@ -145,14 +192,18 @@ export async function ingestPromptsFromPromptsDirectories(
       synced: 0,
       skipped: 0,
       duplicatesDropped: 0,
+      skippedFiles: [],
+      usersAdded: 0,
+      usersUpdated: 0,
       message:
         "No .json or .csv files found in Prompts/ or prompts/. Add prompt exports to those folders first.",
     };
   }
 
-  const { rows, duplicatesDropped } = mergeRowsDedupeById(filePaths);
+  const { rows, duplicatesDropped, skippedFiles } = mergeRowsDedupeById(filePaths);
   const guidelineId = await getOrCreateDatasetGuideline(prisma);
   const { synced, skipped } = await upsertTaskRows(prisma, rows, guidelineId);
+  const userSync = syncUsersFromPromptImportRows(rows);
 
   const fileList =
     filePaths.length <= 3
@@ -164,6 +215,15 @@ export async function ingestPromptsFromPromptsDirectories(
   if (duplicatesDropped > 0) {
     message += `. Dropped ${duplicatesDropped} duplicate id(s) across files.`;
   }
+  if (skippedFiles.length > 0) {
+    const names = skippedFiles.map((s) => path.basename(s.filePath)).join(", ");
+    message += `. Skipped ${skippedFiles.length} non-task file(s): ${names}.`;
+  }
+  if (userSync.added > 0 || userSync.updated > 0) {
+    message += `. Users: ${userSync.added} added, ${userSync.updated} updated in users/users.json (${userSync.total} total).`;
+  } else if (userSync.candidatesSeen > 0) {
+    message += `. Users: all ${userSync.candidatesSeen} author(s) already in users/users.json.`;
+  }
 
   return {
     filePath: filePaths[0] ?? null,
@@ -171,6 +231,9 @@ export async function ingestPromptsFromPromptsDirectories(
     synced,
     skipped,
     duplicatesDropped,
+    skippedFiles,
+    usersAdded: userSync.added,
+    usersUpdated: userSync.updated,
     message,
   };
 }
@@ -190,14 +253,23 @@ export async function importPromptsFromJson(
       synced: 0,
       skipped: 0,
       duplicatesDropped: 0,
+      skippedFiles: [],
+      usersAdded: 0,
+      usersUpdated: 0,
       message:
         "No prompts.json found at prompts/prompts.json or Prompts/prompts.json",
     };
   }
 
-  const { rows, duplicatesDropped } = mergeRowsDedupeById([filePath]);
+  const { rows, duplicatesDropped, skippedFiles } = mergeRowsDedupeById([filePath]);
   const guidelineId = await getOrCreateDatasetGuideline(prisma);
   const { synced, skipped } = await upsertTaskRows(prisma, rows, guidelineId);
+  const userSync = syncUsersFromPromptImportRows(rows);
+
+  let message = `Synced ${synced} prompts from ${filePath} (${skipped} skipped with empty prompt text).`;
+  if (userSync.added > 0 || userSync.updated > 0) {
+    message += ` Users: ${userSync.added} added, ${userSync.updated} updated in users/users.json.`;
+  }
 
   return {
     filePath,
@@ -205,6 +277,9 @@ export async function importPromptsFromJson(
     synced,
     skipped,
     duplicatesDropped,
-    message: `Synced ${synced} prompts from ${filePath} (${skipped} skipped with empty prompt text).`,
+    skippedFiles,
+    usersAdded: userSync.added,
+    usersUpdated: userSync.updated,
+    message,
   };
 }

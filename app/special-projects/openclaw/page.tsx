@@ -50,6 +50,12 @@ export default function SpecialProjectsOpenclawPage() {
             >
               Writer pre-check →
             </Link>
+            <Link
+              href="/special-projects/openclaw/issue-tracker"
+              className="inline-flex rounded-xl border border-zinc-600 bg-zinc-900/60 px-5 py-2.5 text-sm font-medium text-zinc-100 transition hover:border-amber-700/50 hover:bg-zinc-800/80"
+            >
+              Issue tracker →
+            </Link>
           </div>
         </header>
 

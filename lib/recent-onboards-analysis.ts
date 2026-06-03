@@ -11,15 +11,36 @@ import {
   canonicalKeyFromFeedbackSlice,
   encodeUserKeyForPath,
 } from "@/lib/users-directory";
+import { loadRecentOnboardsMetrics } from "@/lib/recent-onboards-metrics";
 import { loadUserLookupProfiles, type UserLookupProfile } from "@/lib/users-lookup";
+import { usersWithJoinDatesByEmail } from "@/lib/users-with-join-dates-export";
 
 const EMAIL_HEADERS = new Set(["email", "email_address", "e_mail", "mail"]);
+const JOIN_DATE_RAW_HEADERS = new Set([
+  "date_joined_raw",
+  "joined_at_raw",
+  "join_date_raw",
+]);
+const JOIN_DATE_LABEL_HEADERS = new Set([
+  "date_joined",
+  "joined_at",
+  "join_date",
+  "joined",
+]);
 export const RECENT_ONBOARDS_UNASSIGNED_ENV = "_unassigned";
 export const RECENT_ONBOARDS_MIN_FEEDBACK_RECORDS = 10;
 
 export type RecentOnboardEmailInput = {
   email: string;
   rowNumber: number;
+  dateJoinedLabel: string | null;
+  dateJoinedIso: string | null;
+};
+
+/** Cohort row for building summaries (CSV row, Fleet export member, etc.). */
+export type RecentOnboardCohortInput = RecentOnboardEmailInput & {
+  userId?: string | null;
+  displayName?: string | null;
 };
 
 export type RecentOnboardPromptSummary = {
@@ -52,6 +73,8 @@ export type RecentOnboardScoreBreakdown = {
 export type RecentOnboardSummary = {
   email: string;
   rowNumber: number;
+  dateJoinedLabel: string | null;
+  dateJoinedIso: string | null;
   userId: string | null;
   userKey: string | null;
   encodedUserKey: string | null;
@@ -132,6 +155,76 @@ function looksLikeEmailHeader(header: string): boolean {
   return compact === "email" || compact.endsWith("email");
 }
 
+/** Parse a join-date cell from the onboard CSV (ISO preferred). */
+export function parseOnboardJoinDateFromCsvCell(raw: string): {
+  dateJoinedLabel: string | null;
+  dateJoinedIso: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { dateJoinedLabel: null, dateJoinedIso: null };
+  }
+  const parsed = Date.parse(trimmed);
+  if (Number.isFinite(parsed)) {
+    return {
+      dateJoinedLabel: trimmed,
+      dateJoinedIso: new Date(parsed).toISOString(),
+    };
+  }
+  return { dateJoinedLabel: trimmed, dateJoinedIso: null };
+}
+
+function headerIndexForJoinDateRaw(headers: string[]): number {
+  return headers.findIndex((h) => JOIN_DATE_RAW_HEADERS.has(h));
+}
+
+function headerIndexForJoinDateLabel(headers: string[]): number {
+  return headers.findIndex((h) => JOIN_DATE_LABEL_HEADERS.has(h));
+}
+
+/**
+ * Fill missing join dates from `users/users_with_join_dates.json` (preferred) or
+ * `users/users_recent_joins.json` when those exports exist.
+ */
+export function enrichRecentOnboardSummariesJoinDates(
+  summaries: RecentOnboardSummary[],
+): RecentOnboardSummary[] {
+  const fleetByEmail = usersWithJoinDatesByEmail();
+  const metrics = loadRecentOnboardsMetrics();
+  const recentByEmail = new Map(
+    metrics.fileExists
+      ? metrics.users
+          .filter((u) => u.dateJoinedIso)
+          .map((u) => [u.email.toLowerCase(), u] as const)
+      : [],
+  );
+  if (fleetByEmail.size === 0 && recentByEmail.size === 0) {
+    return summaries;
+  }
+
+  return summaries.map((summary) => {
+    if (summary.dateJoinedIso) return summary;
+    const email = summary.email.toLowerCase();
+    const fleet = fleetByEmail.get(email);
+    if (fleet?.dateJoinedIso) {
+      return {
+        ...summary,
+        dateJoinedLabel: fleet.dateJoinedLabel ?? summary.dateJoinedLabel,
+        dateJoinedIso: fleet.dateJoinedIso,
+        userId: summary.userId ?? fleet.id,
+        displayName: summary.displayName ?? fleet.displayName,
+      };
+    }
+    const member = recentByEmail.get(email);
+    if (!member?.dateJoinedIso) return summary;
+    return {
+      ...summary,
+      dateJoinedLabel: member.dateJoinedLabel ?? summary.dateJoinedLabel,
+      dateJoinedIso: member.dateJoinedIso,
+    };
+  });
+}
+
 function rowDisplayValue(row: string[]): string {
   return row
     .map((cell) => cell.trim())
@@ -139,7 +232,7 @@ function rowDisplayValue(row: string[]): string {
     .join(", ");
 }
 
-function scoreCounts(rows: Array<{ score: PromptScore | null }>): RecentOnboardScoreBreakdown {
+export function scoreCounts(rows: Array<{ score: PromptScore | null }>): RecentOnboardScoreBreakdown {
   let excellent = 0;
   let average = 0;
   let poor = 0;
@@ -454,6 +547,8 @@ export function parseRecentOnboardEmailsCsv(content: string): {
   const normalizedHeader = rows[0].map(normalizeOnboardCsvHeader);
   const headerIndex = normalizedHeader.findIndex(looksLikeEmailHeader);
   const hasHeader = headerIndex !== -1;
+  const joinRawIndex = hasHeader ? headerIndexForJoinDateRaw(normalizedHeader) : -1;
+  const joinLabelIndex = hasHeader ? headerIndexForJoinDateLabel(normalizedHeader) : -1;
   const dataRows = hasHeader ? rows.slice(1) : rows;
   const firstDataRowNumber = hasHeader ? 2 : 1;
 
@@ -475,13 +570,33 @@ export function parseRecentOnboardEmailsCsv(content: string): {
       continue;
     }
 
+    let dateJoinedLabel: string | null = null;
+    let dateJoinedIso: string | null = null;
+    if (hasHeader) {
+      if (joinRawIndex >= 0) {
+        const parsed = parseOnboardJoinDateFromCsvCell(row[joinRawIndex] ?? "");
+        dateJoinedLabel = parsed.dateJoinedLabel;
+        dateJoinedIso = parsed.dateJoinedIso;
+      }
+      if (!dateJoinedIso && joinLabelIndex >= 0) {
+        const parsed = parseOnboardJoinDateFromCsvCell(row[joinLabelIndex] ?? "");
+        dateJoinedLabel = dateJoinedLabel ?? parsed.dateJoinedLabel;
+        dateJoinedIso = parsed.dateJoinedIso;
+      }
+    }
+
     for (const email of emailsInRow) {
       if (seen.has(email)) {
         duplicateSet.add(email);
         continue;
       }
       seen.add(email);
-      emails.push({ email, rowNumber });
+      emails.push({
+        email,
+        rowNumber,
+        dateJoinedLabel,
+        dateJoinedIso,
+      });
     }
   }
 
@@ -492,16 +607,10 @@ export function parseRecentOnboardEmailsCsv(content: string): {
   };
 }
 
-export async function analyzeRecentOnboards(
+export async function buildRecentOnboardSummariesForCohort(
   prisma: PrismaClient,
-): Promise<RecentOnboardsAnalysis> {
-  const csvRelativePath = getRecentOnboardsCsvRelative();
-  const csvAbsolutePath = getRecentOnboardsCsvAbsolute();
-  const csvExists = existsSync(csvAbsolutePath);
-  const parsed = csvExists
-    ? parseRecentOnboardEmailsCsv(readFileSync(csvAbsolutePath, "utf8"))
-    : { emails: [], invalidRows: [], duplicateEmails: [] };
-
+  inputs: RecentOnboardCohortInput[],
+): Promise<RecentOnboardSummary[]> {
   const profiles = loadUserLookupProfiles();
   const profileByEmail = new Map<string, UserLookupProfile>();
   for (const profile of profiles) {
@@ -540,9 +649,9 @@ export async function analyzeRecentOnboards(
     );
   }
 
-  const summaries: RecentOnboardSummary[] = parsed.emails.map((input) => {
+  return inputs.map((input) => {
     const profile = profileByEmail.get(input.email) ?? null;
-    const userId = profile?.id ?? null;
+    const userId = input.userId ?? profile?.id ?? null;
     const userKey = userId ? `id:${userId.toLowerCase()}` : null;
     const feedbackKeys = [
       userKey,
@@ -562,10 +671,12 @@ export async function analyzeRecentOnboards(
     return {
       email: input.email,
       rowNumber: input.rowNumber,
+      dateJoinedLabel: input.dateJoinedLabel,
+      dateJoinedIso: input.dateJoinedIso,
       userId,
       userKey,
       encodedUserKey: userKey ? encodeUserKeyForPath(userKey) : null,
-      displayName: profile?.fullName ?? null,
+      displayName: input.displayName ?? profile?.fullName ?? null,
       feedbackCount,
       prompts,
       scores: scoreCounts(prompts),
@@ -575,11 +686,34 @@ export async function analyzeRecentOnboards(
       lifecycleCounts: countsBy(prompts, (row) => row.lifecycleLabel),
     };
   });
+}
 
-  const unmatchedEmails = summaries
+export async function analyzeRecentOnboards(
+  prisma: PrismaClient,
+): Promise<RecentOnboardsAnalysis> {
+  const csvRelativePath = getRecentOnboardsCsvRelative();
+  const csvAbsolutePath = getRecentOnboardsCsvAbsolute();
+  const csvExists = existsSync(csvAbsolutePath);
+  const parsed = csvExists
+    ? parseRecentOnboardEmailsCsv(readFileSync(csvAbsolutePath, "utf8"))
+    : { emails: [], invalidRows: [], duplicateEmails: [] };
+
+  const profiles = loadUserLookupProfiles();
+  const summaries = await buildRecentOnboardSummariesForCohort(
+    prisma,
+    parsed.emails,
+  );
+
+  const enrichedSummaries = enrichRecentOnboardSummariesJoinDates(summaries);
+  const unmatchedEmails = enrichedSummaries
     .filter((summary) => !summary.userId)
-    .map(({ email, rowNumber }) => ({ email, rowNumber }));
-  const aggregate = aggregateRecentOnboardSummaries(summaries);
+    .map(({ email, rowNumber, dateJoinedLabel, dateJoinedIso }) => ({
+      email,
+      rowNumber,
+      dateJoinedLabel,
+      dateJoinedIso,
+    }));
+  const aggregate = aggregateRecentOnboardSummaries(enrichedSummaries);
 
   return {
     csvRelativePath,
@@ -589,7 +723,7 @@ export async function analyzeRecentOnboards(
     inputEmails: parsed.emails,
     invalidRows: parsed.invalidRows,
     duplicateEmails: parsed.duplicateEmails,
-    summaries,
+    summaries: enrichedSummaries,
     unmatchedEmails,
     aggregate,
   };

@@ -1,13 +1,20 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
+import {
+  fleetJoinExportToDisplayNameByUserId,
+  mergeDisplayNameByUserId,
+} from "@/lib/display-name-by-user-id";
+import { getUsersWithJoinDatesJsonAbsolute } from "@/lib/repo-paths";
+import { loadUsersWithJoinDatesExport } from "@/lib/users-with-join-dates-export";
+
 const USERS_JSON_REL = ["users", "users.json"] as const;
 
 type UsersFileShape = {
   members?: Array<{ id?: unknown; full_name?: unknown; email?: unknown }>;
 };
 
-let cached: { mtimeMs: number; map: Map<string, string> } | null = null;
+let cached: { cacheKey: string; map: Map<string, string> } | null = null;
 let cachedProfiles: { mtimeMs: number; profiles: UserLookupProfile[] } | null =
   null;
 
@@ -54,13 +61,21 @@ export function loadUserDisplayNames(): Map<string, string> {
     return new Map();
   }
   const st = statSync(filePath);
-  if (cached && cached.mtimeMs === st.mtimeMs) {
+  const fleetPath = getUsersWithJoinDatesJsonAbsolute();
+  const fleetMtime = existsSync(fleetPath) ? statSync(fleetPath).mtimeMs : 0;
+  const cacheKey = `${st.mtimeMs}:${fleetMtime}`;
+  if (cached && cached.cacheKey === cacheKey) {
     return cached.map;
   }
   try {
     const content = readFileSync(filePath, "utf8");
-    const map = parseUsersFile(content);
-    cached = { mtimeMs: st.mtimeMs, map };
+    const fromUsersJson = parseUsersFile(content);
+    const fleetExport = loadUsersWithJoinDatesExport();
+    const map = mergeDisplayNameByUserId(
+      fromUsersJson,
+      fleetJoinExportToDisplayNameByUserId(fleetExport.members),
+    );
+    cached = { cacheKey, map };
     return map;
   } catch {
     cached = null;

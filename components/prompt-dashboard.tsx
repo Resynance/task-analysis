@@ -143,6 +143,7 @@ export function PromptDashboard(props: {
     ok: number;
     fail: number;
     lastLabel: string;
+    lastError: string | null;
   } | null>(null);
   const [batchSummary, setBatchSummary] = useState<{
     ok: number;
@@ -506,6 +507,7 @@ export function PromptDashboard(props: {
               ok: 0,
               fail: 0,
               lastLabel: "",
+              lastError: null,
             });
           }
           if (t === "progress") {
@@ -522,6 +524,8 @@ export function PromptDashboard(props: {
             const label =
               sourceKey?.trim() ||
               (id.length > 12 ? `${id.slice(0, 8)}…` : id);
+            const progressError =
+              typeof msg.error === "string" ? msg.error.trim() : "";
             setBatchLive((prev) =>
               prev
                 ? {
@@ -530,6 +534,9 @@ export function PromptDashboard(props: {
                     ok: prev.ok + (ok ? 1 : 0),
                     fail: prev.fail + (ok ? 0 : 1),
                     lastLabel: label,
+                    lastError: ok
+                      ? prev.lastError
+                      : progressError || prev.lastError,
                   }
                 : {
                     total: typeof msg.total === "number" ? msg.total : index,
@@ -537,6 +544,7 @@ export function PromptDashboard(props: {
                     ok: ok ? 1 : 0,
                     fail: ok ? 0 : 1,
                     lastLabel: label,
+                    lastError: ok ? null : progressError || null,
                   },
             );
           }
@@ -873,6 +881,14 @@ export function PromptDashboard(props: {
                   title={batchLive.lastLabel}
                 >
                   Last: {batchLive.lastLabel}
+                </p>
+              ) : null}
+              {batchLive.lastError ? (
+                <p
+                  className="text-[11px] leading-snug text-rose-300/90"
+                  title={batchLive.lastError}
+                >
+                  {batchLive.lastError}
                 </p>
               ) : null}
             </div>

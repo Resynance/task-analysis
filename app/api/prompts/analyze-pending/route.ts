@@ -5,9 +5,11 @@ import { analyzePromptAgainstGuidelines } from "@/lib/analyze-prompt";
 import { getUserStoryForPrompt } from "@/lib/scenarios/task-user-story";
 import {
   assertLlmConfigured,
+  getLlmBatchConcurrency,
   resolveLlmConfig,
   type ResolvedLlmConfig,
 } from "@/lib/llm-config";
+import { forEachWithConcurrency } from "@/lib/run-with-concurrency";
 import type { BatchStreamEvent } from "@/lib/batch-analyze-stream";
 import {
   collectPrunedStemsFromPromptRows,
@@ -139,6 +141,8 @@ export async function POST(request: Request) {
     }
   }
 
+  const batchConcurrency = llmConfig ? getLlmBatchConcurrency(llmConfig) : 1;
+
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -152,91 +156,98 @@ export async function POST(request: Request) {
 
         let okCount = 0;
         let failCount = 0;
+        let completedCount = 0;
 
-        for (let i = 0; i < pending.length; i++) {
-          if (signal.aborted) {
-            write({
-              type: "cancelled",
-              processedSoFar: i,
-              okCount,
-              failCount,
-            });
-            break;
-          }
+        const { aborted } = await forEachWithConcurrency(
+          pending,
+          batchConcurrency,
+          async (row) => {
+            try {
+              if (
+                promptMatchesPrunedSet(row.envKey, row.sourceKey, prunedByStem)
+              ) {
+                await prisma.prompt.update({
+                  where: { id: row.id },
+                  data: {
+                    score: "PRUNED",
+                    rationale: PRUNED_SCORE_RATIONALE,
+                    analyzedAt: new Date(),
+                    analysisClarification: Prisma.DbNull,
+                  },
+                });
+                okCount += 1;
+                completedCount += 1;
+                write({
+                  type: "progress",
+                  index: completedCount,
+                  total: pending.length,
+                  id: row.id,
+                  ok: true,
+                  sourceKey: row.sourceKey ?? null,
+                });
+                return;
+              }
 
-          const row = pending[i];
-          try {
-            if (promptMatchesPrunedSet(row.envKey, row.sourceKey, prunedByStem)) {
+              if (!llmConfig) {
+                throw new Error("LLM not configured");
+              }
+
+              const userStory = getUserStoryForPrompt(row.envKey, row.extra);
+
+              const result = await analyzePromptAgainstGuidelines(
+                {
+                  promptBody: row.body,
+                  guidelineContent: row.guideline.content,
+                  userStory,
+                  extraInstructions: batchExtraInstructions,
+                },
+                llmConfig,
+              );
               await prisma.prompt.update({
                 where: { id: row.id },
                 data: {
-                  score: "PRUNED",
-                  rationale: PRUNED_SCORE_RATIONALE,
+                  score: result.score,
+                  rationale: result.rationale,
                   analyzedAt: new Date(),
                   analysisClarification: Prisma.DbNull,
                 },
               });
               okCount += 1;
+              completedCount += 1;
               write({
                 type: "progress",
-                index: i + 1,
+                index: completedCount,
                 total: pending.length,
                 id: row.id,
                 ok: true,
                 sourceKey: row.sourceKey ?? null,
               });
-              continue;
+            } catch (err) {
+              failCount += 1;
+              completedCount += 1;
+              write({
+                type: "progress",
+                index: completedCount,
+                total: pending.length,
+                id: row.id,
+                ok: false,
+                sourceKey: row.sourceKey ?? null,
+                error:
+                  err instanceof Error ? err.message : "Analysis failed",
+              });
             }
+          },
+          { signal },
+        );
 
-            if (!llmConfig) {
-              throw new Error("LLM not configured");
-            }
-
-            const userStory = getUserStoryForPrompt(row.envKey, row.extra);
-
-            const result = await analyzePromptAgainstGuidelines(
-              {
-                promptBody: row.body,
-                guidelineContent: row.guideline.content,
-                userStory,
-                extraInstructions: batchExtraInstructions,
-              },
-              llmConfig,
-            );
-            await prisma.prompt.update({
-              where: { id: row.id },
-              data: {
-                score: result.score,
-                rationale: result.rationale,
-                analyzedAt: new Date(),
-                analysisClarification: Prisma.DbNull,
-              },
-            });
-            okCount += 1;
-            write({
-              type: "progress",
-              index: i + 1,
-              total: pending.length,
-              id: row.id,
-              ok: true,
-              sourceKey: row.sourceKey ?? null,
-            });
-          } catch (err) {
-            failCount += 1;
-            write({
-              type: "progress",
-              index: i + 1,
-              total: pending.length,
-              id: row.id,
-              ok: false,
-              sourceKey: row.sourceKey ?? null,
-              error:
-                err instanceof Error ? err.message : "Analysis failed",
-            });
-          }
-        }
-
-        if (!signal.aborted) {
+        if (aborted) {
+          write({
+            type: "cancelled",
+            processedSoFar: completedCount,
+            okCount,
+            failCount,
+          });
+        } else {
           write({
             type: "complete",
             processed: pending.length,

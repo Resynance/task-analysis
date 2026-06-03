@@ -1,8 +1,13 @@
 import { z } from "zod";
 import type { PromptScore } from "@/generated/prisma/enums";
-import { extractOuterJsonObject } from "@/lib/extract-outer-json-object";
+import { extractScoredAnalysisJsonObject } from "@/lib/extract-outer-json-object";
 import type { ResolvedLlmConfig } from "@/lib/llm-config";
-import { chatCompletionCreateAudited, getChatModel } from "@/lib/llm";
+import { supportsChatJsonObjectResponseFormat } from "@/lib/llm-config";
+import {
+  chatCompletionCreateAudited,
+  getChatCompletionMessageText,
+  getChatModel,
+} from "@/lib/llm";
 
 /**
  * LLM-backed scoring of a **candidate prompt** against **program guidelines** (and optional user
@@ -118,7 +123,7 @@ Definitions:
 - poor: misaligned with the GUIDELINES, empty, or unlikely to help training. Reserve "unsafe" for actual policy violations as defined above — synthetic PII alone is never sufficient to mark a prompt poor.
 ${problemAreasBlock}
 
-Respond with a single JSON object only, no markdown fences, no other keys:
+Respond with a single JSON object only — no markdown fences, no prose before or after the object, no other keys:
 ${jsonShape}${compactRationaleHint}`;
 
   const trimmedStory = input.userStory?.trim();
@@ -134,8 +139,8 @@ ${jsonShape}${compactRationaleHint}`;
 
   const user = `${storyBlock}GUIDELINES:\n${input.guidelineContent}\n\nPROMPT:\n${input.promptBody}${extraBlock}`;
 
-  // `problem_areas` grows the JSON; higher cap reduces `finish_reason: length` truncation.
-  const maxTokens = input.includeProblemAreas ? 4096 : 1200;
+  // Long rationales (e.g. DeepSeek on OpenRouter) need headroom; problem_areas adds more JSON.
+  const maxTokens = input.includeProblemAreas ? 4096 : 2048;
 
   const completion = await chatCompletionCreateAudited(
     llmConfig,
@@ -148,20 +153,25 @@ ${jsonShape}${compactRationaleHint}`;
         { role: "system", content: system },
         { role: "user", content: user },
       ],
+      ...(supportsChatJsonObjectResponseFormat(llmConfig)
+        ? { response_format: { type: "json_object" as const } }
+        : {}),
     },
   );
 
   const choice = completion.choices[0];
-  const raw = choice?.message?.content?.trim() ?? "";
+  const raw = getChatCompletionMessageText(choice?.message);
   const finishReason = choice?.finish_reason;
   if (!raw) {
-    throw new Error("Empty response from language model");
+    throw new Error(
+      "Empty response from language model. If using a thinking model in LM Studio, ensure batch analyze can disable thinking (qwen3.5) or load a non-thinking variant.",
+    );
   }
 
   let jsonText: string;
   try {
     // Brace-aware: rationales and excerpts may contain `}` inside JSON strings.
-    jsonText = extractOuterJsonObject(raw);
+    jsonText = extractScoredAnalysisJsonObject(raw);
   } catch (extractErr) {
     const hint =
       finishReason === "length"

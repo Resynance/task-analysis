@@ -1,0 +1,106 @@
+/** Client-safe types for Fleet senior-review QA task flags. */
+
+export type SeniorReviewFlagStatus = "pending" | "confirmed" | "dismissed";
+
+export type SeniorReviewFlagReason =
+  | "ai_generated"
+  | "repeatedly_ignores_qa_feedback"
+  | "poor_feedback_from_previous_qa"
+  | "possible_duplicate"
+  | "other"
+  | string;
+
+export type SeniorReviewFlagPerson = {
+  id: string | null;
+  fullName: string | null;
+  email: string | null;
+};
+
+export type SeniorReviewFlagTask = {
+  id: string;
+  key: string | null;
+  lifecycleStatus: string | null;
+  projectName: string | null;
+  envKey: string | null;
+  promptPreview: string | null;
+  creator: SeniorReviewFlagPerson;
+};
+
+export type SeniorReviewFlagRow = {
+  id: string;
+  taskId: string;
+  status: SeniorReviewFlagStatus;
+  reason: SeniorReviewFlagReason;
+  reasonLabel: string;
+  note: string | null;
+  resolution: string | null;
+  resolutionNote: string | null;
+  createdAtIso: string;
+  resolvedAtIso: string | null;
+  flagger: SeniorReviewFlagPerson;
+  resolver: SeniorReviewFlagPerson | null;
+  task: SeniorReviewFlagTask;
+};
+
+export type SeniorReviewFlagsBucket = {
+  flags: SeniorReviewFlagRow[];
+  totalCount: number;
+};
+
+export type SeniorReviewFlagsSnapshot = {
+  fetchedAtIso: string;
+  source: string | null;
+  teamIds: string[];
+  pending: SeniorReviewFlagsBucket;
+  confirmed: SeniorReviewFlagsBucket;
+  dismissed: SeniorReviewFlagsBucket;
+};
+
+export const SENIOR_REVIEW_FLEET_COOKIE_STORAGE_KEY =
+  "senior-review-flags-fleet-cookie";
+
+export type SeniorReviewFlagsOffboardingImportRow = {
+  userId: string;
+  displayName: string;
+  email: string | null;
+  flagCount: number;
+};
+
+export type SeniorReviewFlagsOffboardingImportSkipped = {
+  fullName: string | null;
+  email: string | null;
+  creatorId: string | null;
+  flagCount: number;
+  reason: "not_in_users_json" | "no_creator_identity";
+};
+
+export type SeniorReviewFlagsOffboardingImportResult = {
+  imported: SeniorReviewFlagsOffboardingImportRow[];
+  alreadyOnDashboard: SeniorReviewFlagsOffboardingImportRow[];
+  skipped: SeniorReviewFlagsOffboardingImportSkipped[];
+};
+
+export type SeniorReviewFlagsOffboardingImportSingleResult =
+  | { kind: "imported"; row: SeniorReviewFlagsOffboardingImportRow }
+  | { kind: "already_on_dashboard"; row: SeniorReviewFlagsOffboardingImportRow }
+  | {
+      kind: "not_in_users_json";
+      skipped: SeniorReviewFlagsOffboardingImportSkipped;
+    }
+  | { kind: "no_creator_identity" }
+  | { kind: "writer_not_found" };
+
+export type SeniorReviewFlagsOffboardingPresence = {
+  userIds: string[];
+  emails: string[];
+};
+
+export type SeniorReviewFlagWriterAggregate = {
+  creatorId: string | null;
+  fullName: string | null;
+  email: string | null;
+  flagCount: number;
+  statuses: SeniorReviewFlagStatus[];
+  reasonLabels: string[];
+  taskKeys: string[];
+};

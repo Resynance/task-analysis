@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { QaRejectionUserRow } from "@/lib/qa-rejection-metrics";
-import { userProfileHrefFromQaGroupKey } from "@/lib/users-directory";
+import { userProfileHrefFromQaGroupKey } from "@/lib/users-directory-keys";
 
 type SortKey = "label" | "total" | "approved" | "rejected" | "rate";
 

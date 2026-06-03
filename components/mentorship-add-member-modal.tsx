@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { MentorshipAddMemberForm } from "@/components/mentorship-add-member-form";
-import type { UserDirectoryEntry } from "@/lib/users-directory";
+import type { UserDirectoryEntry } from "@/lib/users-directory-keys";
 
 type Props = {
   podId: string;

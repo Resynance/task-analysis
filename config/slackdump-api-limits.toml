@@ -1,0 +1,36 @@
+# Slack API rate limits for task-analysis slackdump runs.
+#
+# slackdump defaults add large "boost" values on top of Slack's per-tier bases
+# (tier_3 boost=120 → ~170 req/min for conversations.replies), which often
+# triggers 429 rate limits on busy channels.
+#
+# This file sets boost=0 so slackdump stays at Slack's published tier bases:
+#   Tier 2: 20+ requests/minute
+#   Tier 3: 50+ requests/minute (threads / paginated history)
+#   Tier 4: 100+ requests/minute
+#
+# Override path with SLACKDUMP_API_CONFIG. Regenerate defaults: slackdump config new
+# Docs: slackdump help config new · https://api.slack.com/apis/rate-limits
+
+workers = 1
+download_retries = 3
+
+[tier_2]
+  boost = 0
+  burst = 1
+  retries = 20
+
+[tier_3]
+  boost = 0
+  burst = 1
+  retries = 10
+
+[tier_4]
+  boost = 0
+  burst = 1
+  retries = 3
+
+[per_request]
+  conversations = 100
+  channels = 100
+  replies = 200

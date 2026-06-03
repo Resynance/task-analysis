@@ -1,12 +1,22 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState, type ReactElement } from "react";
 import { UserTaskAuthenticityPdfExport } from "@/components/user-task-authenticity-pdf-export";
 import { UserTaskAuthenticityRunReview } from "@/components/user-task-authenticity-run-review";
-import type {
-  UserTaskAuthenticityAnalysis,
-  UserTaskAuthenticityTaskResult,
-} from "@/lib/user-task-authenticity-analysis";
+import { sortAuthenticityTasksNewestFirst } from "@/lib/user-task-authenticity-pdf";
+import {
+  filterUserTaskAuthenticityTasks,
+  USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID,
+  type UserTaskAuthenticityAnalysis,
+  type UserTaskAuthenticityTaskResult,
+  type UserTaskAuthenticityUserOption,
+} from "@/lib/user-task-authenticity-types";
+import {
+  encodeUserKeyForPath,
+  formatUserKey,
+} from "@/lib/users-directory-keys";
 
 const HIGH_PROBABILITY_SCORE = 70;
 const MEDIUM_PROBABILITY_SCORE = 40;
@@ -16,7 +26,54 @@ type RiskLevel = "low" | "medium" | "high";
 type UserTaskAuthenticityReviewProps = {
   initialAnalysis: UserTaskAuthenticityAnalysis;
   defaultModels: [string, string, string];
+  userOptions: UserTaskAuthenticityUserOption[];
+  initialSelectedUserIds: string[];
 };
+
+function authorOptionSuggestion(option: UserTaskAuthenticityUserOption): string {
+  return `${option.label} · ${option.taskCount}`;
+}
+
+function formatSelectedUserSearch(
+  userIds: string[],
+  options: UserTaskAuthenticityUserOption[],
+): string {
+  if (userIds.length === 0) return "";
+  if (userIds.length === 1) {
+    const option = options.find((o) => o.id === userIds[0]);
+    return option ? authorOptionSuggestion(option) : userIds[0]!;
+  }
+  return `${userIds.length} authors`;
+}
+
+function resolveUserIdsFromSearch(
+  query: string,
+  options: UserTaskAuthenticityUserOption[],
+): string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const lowered = trimmed.toLowerCase();
+  const bySuggestion = options.find(
+    (option) => authorOptionSuggestion(option).toLowerCase() === lowered,
+  );
+  if (bySuggestion) return [bySuggestion.id];
+
+  const byExactId = options.find((option) => option.id.toLowerCase() === lowered);
+  if (byExactId) return [byExactId.id];
+
+  const byExactLabel = options.filter((option) => option.label.toLowerCase() === lowered);
+  if (byExactLabel.length === 1) return [byExactLabel[0]!.id];
+
+  const partial = options.filter(
+    (option) =>
+      option.label.toLowerCase().includes(lowered) ||
+      option.id.toLowerCase().includes(lowered),
+  );
+  if (partial.length > 0) return partial.map((option) => option.id);
+
+  return [];
+}
 
 type TaskReviewProps = {
   task: UserTaskAuthenticityTaskResult;
@@ -116,6 +173,47 @@ function getModelValidationError(models: string[]): string | null {
   if (models.some((model) => !model)) return "Enter three model IDs.";
   if (new Set(models).size !== 3) return "Use three different model IDs.";
   return null;
+}
+
+function userLabelForTask(
+  task: UserTaskAuthenticityTaskResult,
+  userOptions: UserTaskAuthenticityUserOption[],
+): string {
+  const id = task.createdBy?.trim();
+  if (!id) {
+    return (
+      userOptions.find(
+        (option) => option.id === USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID,
+      )?.label ?? "Unknown author"
+    );
+  }
+  return userOptions.find((option) => option.id === id)?.label ?? id;
+}
+
+function userProfileHref(task: UserTaskAuthenticityTaskResult): string | null {
+  const id = task.createdBy?.trim();
+  if (!id) return null;
+  return `/users/${encodeUserKeyForPath(formatUserKey({ kind: "id", value: id }))}`;
+}
+
+function mergeLlmAnalysis(
+  previous: UserTaskAuthenticityAnalysis,
+  next: UserTaskAuthenticityAnalysis,
+): UserTaskAuthenticityAnalysis {
+  const byId = new Map(next.tasks.map((task) => [task.id, task]));
+  return {
+    ...previous,
+    runLlm: next.runLlm,
+    llmError: next.llmError,
+    llmModel: next.llmModel,
+    llmModels: next.llmModels,
+    llmSkippedTaskCount: next.llmSkippedTaskCount,
+    summary: {
+      ...previous.summary,
+      llmSummary: next.summary.llmSummary,
+    },
+    tasks: previous.tasks.map((task) => byId.get(task.id) ?? task),
+  };
 }
 
 function ModelReviewDetails({ task }: TaskReviewProps): ReactElement | null {
@@ -241,22 +339,79 @@ function AiGeneratedDetails({ task }: TaskReviewProps): ReactElement | null {
 export function UserTaskAuthenticityReview({
   initialAnalysis,
   defaultModels,
+  userOptions,
+  initialSelectedUserIds,
 }: UserTaskAuthenticityReviewProps): ReactElement {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [analysis, setAnalysis] = useState(initialAnalysis);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [models, setModels] = useState<[string, string, string]>(defaultModels);
   const [aht, setAht] = useState("");
+  const [selectedUserIds, setSelectedUserIds] = useState(initialSelectedUserIds);
+  const [userSearch, setUserSearch] = useState(() =>
+    formatSelectedUserSearch(initialSelectedUserIds, userOptions),
+  );
+  const [userSearchError, setUserSearchError] = useState<string | null>(null);
+
+  const userFilterActive = selectedUserIds.length > 0;
+  const filteredTasks = useMemo(
+    () =>
+      filterUserTaskAuthenticityTasks(
+        analysis.tasks,
+        userFilterActive ? selectedUserIds : undefined,
+      ),
+    [analysis.tasks, selectedUserIds, userFilterActive],
+  );
+
+  function syncUserFilterToUrl(nextUserIds: string[]): void {
+    const params = new URLSearchParams(searchParams.toString());
+    if (nextUserIds.length === 0) {
+      params.delete("users");
+    } else {
+      params.set("users", nextUserIds.join(","));
+    }
+    const qs = params.toString();
+    router.replace(qs ? `?${qs}` : "/special-projects/user-task-authenticity");
+  }
+
+  function applyUserSearch(): void {
+    const trimmed = userSearch.trim();
+    if (!trimmed) {
+      setUserSearchError(null);
+      setSelectedUserIds([]);
+      syncUserFilterToUrl([]);
+      return;
+    }
+
+    const resolved = resolveUserIdsFromSearch(trimmed, userOptions);
+    if (resolved.length === 0) {
+      setUserSearchError("No authors matched. Try a display name or user id.");
+      return;
+    }
+
+    setUserSearchError(null);
+    setSelectedUserIds(resolved);
+    syncUserFilterToUrl(resolved);
+  }
+
+  function clearUserFilter(): void {
+    setUserSearch("");
+    setUserSearchError(null);
+    setSelectedUserIds([]);
+    syncUserFilterToUrl([]);
+  }
 
   const sortedTasks = useMemo(
     () =>
-      analysis.tasks
+      filteredTasks
         .slice()
         .sort(
           (a, b) =>
             aiGeneratedScore(b) - aiGeneratedScore(a) || a.id.localeCompare(b.id),
         ),
-    [analysis.tasks],
+    [filteredTasks],
   );
   const aiGeneratedHighProbabilityCount = sortedTasks.filter(
     (task) => aiGeneratedScore(task) >= HIGH_PROBABILITY_SCORE,
@@ -267,12 +422,12 @@ export function UserTaskAuthenticityReview({
   const pdfReport = {
     generatedAtIso: new Date().toISOString(),
     summary: {
-      total: analysis.summary.total,
+      total: sortedTasks.length,
       highProbabilityScore: HIGH_PROBABILITY_SCORE,
       aiGeneratedHighProbabilityCount,
       llmSummary: analysis.summary.llmSummary,
     },
-    tasks: sortedTasks,
+    tasks: sortAuthenticityTasksNewestFirst(sortedTasks),
   };
 
   async function runLlmReview(): Promise<void> {
@@ -293,6 +448,7 @@ export function UserTaskAuthenticityReview({
           body: JSON.stringify({
             models: normalizedModels,
             aht: aht.trim() || null,
+            userIds: userFilterActive ? selectedUserIds : undefined,
           }),
         },
       );
@@ -303,7 +459,7 @@ export function UserTaskAuthenticityReview({
         throw new Error(message);
       }
       const nextAnalysis = (await response.json()) as UserTaskAuthenticityAnalysis;
-      setAnalysis(nextAnalysis);
+      setAnalysis((previous) => mergeLlmAnalysis(previous, nextAnalysis));
       setRunError(nextAnalysis.llmError);
     } catch (error) {
       setRunError(error instanceof Error ? error.message : "LLM review failed");
@@ -323,10 +479,85 @@ export function UserTaskAuthenticityReview({
         </p>
         <p className="mt-1 text-xs text-fuchsia-100/55">
           AI-generated score &gt;= {HIGH_PROBABILITY_SCORE} across{" "}
-          {analysis.summary.total} task
-          {analysis.summary.total === 1 ? "" : "s"}.
+          {sortedTasks.length} task
+          {sortedTasks.length === 1 ? "" : "s"}
+          {userFilterActive
+            ? ` (filtered from ${analysis.summary.total} total)`
+            : null}
+          .
         </p>
       </section>
+
+      {userOptions.length > 0 ? (
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5">
+          <h2 className="text-lg font-semibold text-zinc-100">Users</h2>
+          <p className="mt-2 max-w-2xl text-sm text-zinc-400">
+            Search by display name or user id to load only that author&apos;s tasks.
+            Clear the field and apply to return to the newest prompts in the library
+            (capped).
+          </p>
+          <form
+            className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+            onSubmit={(event) => {
+              event.preventDefault();
+              applyUserSearch();
+            }}
+          >
+            <label className="block min-w-0 flex-1 text-xs text-zinc-500">
+              Author
+              <input
+                type="search"
+                list="user-task-authenticity-author-options"
+                value={userSearch}
+                onChange={(event) => {
+                  setUserSearch(event.target.value);
+                  setUserSearchError(null);
+                }}
+                placeholder="Search by name or user id…"
+                className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 outline-none transition focus:border-amber-800"
+              />
+              <datalist id="user-task-authenticity-author-options">
+                {userOptions.map((option) => (
+                  <option
+                    key={option.id}
+                    value={authorOptionSuggestion(option)}
+                  />
+                ))}
+              </datalist>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="rounded-full border border-amber-700/70 bg-amber-950/30 px-4 py-2 text-xs font-medium text-amber-100 transition hover:border-amber-500/80"
+              >
+                Apply
+              </button>
+              {userFilterActive ? (
+                <button
+                  type="button"
+                  onClick={clearUserFilter}
+                  className="rounded-full border border-zinc-800 bg-zinc-950/50 px-4 py-2 text-xs font-medium text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+          </form>
+          {userSearchError ? (
+            <p className="mt-3 text-sm text-amber-200/90">{userSearchError}</p>
+          ) : null}
+          {userFilterActive ? (
+            <p className="mt-3 text-xs text-zinc-500">
+              Showing tasks for{" "}
+              {selectedUserIds.length === 1
+                ? userOptions.find((option) => option.id === selectedUserIds[0])
+                    ?.label ?? selectedUserIds[0]
+                : `${selectedUserIds.length} authors`}
+              .
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       <section className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -394,6 +625,12 @@ export function UserTaskAuthenticityReview({
             LLM review failed: {runError ?? analysis.llmError}
           </p>
         ) : null}
+        {userFilterActive ? (
+          <p className="mt-4 text-xs text-zinc-500">
+            LLM review runs only on the {sortedTasks.length} task
+            {sortedTasks.length === 1 ? "" : "s"} from selected users.
+          </p>
+        ) : null}
         {analysis.llmSkippedTaskCount > 0 ? (
           <p className="mt-4 text-xs text-zinc-500">
             LLM review is capped at {analysis.llmTaskLimit} tasks;{" "}
@@ -433,7 +670,9 @@ export function UserTaskAuthenticityReview({
         </h2>
         {sortedTasks.length === 0 ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-5 py-12 text-center text-zinc-500">
-            No tasks to analyze yet.
+            {userFilterActive
+              ? "No tasks match the selected users."
+              : "No tasks to analyze yet."}
           </div>
         ) : (
           <ul className="flex flex-col gap-4">
@@ -441,6 +680,8 @@ export function UserTaskAuthenticityReview({
               const aiScore = aiGeneratedScore(task);
               const aiRisk = riskFromScore(aiScore);
               const aht = ahtText(task);
+              const authorLabel = userLabelForTask(task, userOptions);
+              const authorHref = userProfileHref(task);
               const aiSignals = task.signals.filter(
                 (signal) => signal.kind === "ai_generated",
               );
@@ -457,6 +698,18 @@ export function UserTaskAuthenticityReview({
                       )}`}
                     >
                       {aiRisk}
+                    </span>
+                    <span className="rounded-full border border-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+                      {authorHref ? (
+                        <Link
+                          href={authorHref}
+                          className="transition hover:text-amber-200"
+                        >
+                          {authorLabel}
+                        </Link>
+                      ) : (
+                        authorLabel
+                      )}
                     </span>
                     <span className="font-[family-name:var(--font-mono)] text-xs text-zinc-500">
                       {task.id}

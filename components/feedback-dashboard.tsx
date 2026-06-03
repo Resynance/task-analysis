@@ -2,7 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
+import { FeedbackPromptQualityRatingPill } from "@/components/feedback-prompt-quality-rating-pill";
 import type { PromptScore } from "@/generated/prisma/enums";
+import type { FeedbackPromptQualityRating } from "@/lib/feedback-prompt-quality-rating";
+import { promptQualityRatingExportLabel } from "@/lib/feedback-prompt-quality-rating";
 import { requestOpenRouterCreditsRefresh } from "@/lib/openrouter-credits-refresh";
 import {
   type EnvFilter,
@@ -33,10 +36,12 @@ export type FeedbackRow = {
   createdById: string | null;
   createdByName: string | null;
   createdByEmail: string | null;
+  promptQualityRating: FeedbackPromptQualityRating | null;
 };
 
 type SortField = "createdAt" | "score";
 type SortDirection = "desc" | "asc";
+type PromptQualityFilter = "all" | "top_10" | "bottom_10" | "rated" | "unrated";
 
 function scoreLabel(score: PromptScore | null): string {
   if (!score) return "Not analyzed";
@@ -112,6 +117,8 @@ export function FeedbackDashboard(props: {
   const [reanalyzeScored, setReanalyzeScored] = useState(false);
   const [conductAnalysisOpen, setConductAnalysisOpen] = useState(true);
   const [viewFiltersOpen, setViewFiltersOpen] = useState(true);
+  const [promptQualityFilter, setPromptQualityFilter] =
+    useState<PromptQualityFilter>("all");
 
   const selectedGuidelineId =
     props.selectedGuidelineId ?? props.guidelines[0]?.id ?? null;
@@ -148,11 +155,23 @@ export function FeedbackDashboard(props: {
       if (selectedViewEnvFilter !== "all" && (r.envKey ?? "") !== selectedViewEnvFilter) {
         return false;
       }
+      if (promptQualityFilter === "top_10" && r.promptQualityRating !== "top_10") {
+        return false;
+      }
+      if (promptQualityFilter === "bottom_10" && r.promptQualityRating !== "bottom_10") {
+        return false;
+      }
+      if (promptQualityFilter === "rated" && r.promptQualityRating == null) {
+        return false;
+      }
+      if (promptQualityFilter === "unrated" && r.promptQualityRating != null) {
+        return false;
+      }
       if (!userQuery) return true;
       const userLabel = getAuthorLabel(r);
       return userLabel.toLowerCase().includes(userQuery);
     });
-  }, [props.rows, selectedUserFilter, selectedViewEnvFilter]);
+  }, [props.rows, selectedUserFilter, selectedViewEnvFilter, promptQualityFilter]);
 
   const sortedRows = useMemo(() => {
     const scoreOrder: Record<PromptScore, number> = {
@@ -403,6 +422,7 @@ export function FeedbackDashboard(props: {
       "environment",
       "datetime",
       "task_key",
+      "prompt_quality_rating",
       "score",
       "feedback provided",
       "model note",
@@ -417,6 +437,7 @@ export function FeedbackDashboard(props: {
           row.envKey ?? "",
           row.createdAt,
           row.taskKey ?? "",
+          promptQualityRatingExportLabel(row.promptQualityRating),
           row.score ?? "NOT_ANALYZED",
           row.body,
           row.rationale ?? "",
@@ -451,6 +472,7 @@ export function FeedbackDashboard(props: {
             <td>${toHtml(row.envKey ?? "")}</td>
             <td>${toHtml(row.createdAt)}</td>
             <td>${toHtml(row.taskKey ?? "")}</td>
+            <td>${toHtml(promptQualityRatingExportLabel(row.promptQualityRating))}</td>
             <td>${toHtml(row.score ?? "NOT_ANALYZED")}</td>
             <td>${toHtml(row.body)}</td>
             <td>${toHtml(row.rationale ?? "")}</td>
@@ -498,6 +520,7 @@ export function FeedbackDashboard(props: {
           <th>environment</th>
           <th>datetime</th>
           <th>task_key</th>
+          <th>prompt_quality_rating</th>
           <th>score</th>
           <th>feedback provided</th>
           <th>model note</th>
@@ -719,6 +742,22 @@ export function FeedbackDashboard(props: {
                 </select>
               </label>
               <label className="flex items-center gap-2 text-sm text-zinc-500">
+                <span>Prompt rating</span>
+                <select
+                  value={promptQualityFilter}
+                  onChange={(e) =>
+                    setPromptQualityFilter(e.target.value as PromptQualityFilter)
+                  }
+                  className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
+                >
+                  <option value="all">All</option>
+                  <option value="top_10">Top 10%</option>
+                  <option value="bottom_10">Bottom 10%</option>
+                  <option value="rated">Any rated</option>
+                  <option value="unrated">Not rated</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>User</span>
                 <input
                   type="search"
@@ -874,6 +913,9 @@ export function FeedbackDashboard(props: {
                         <span className={`rounded-full border px-3 py-0.5 text-xs uppercase ${scoreClass(r.score)}`}>
                           {scoreLabel(r.score)}
                         </span>
+                        {r.promptQualityRating ? (
+                          <FeedbackPromptQualityRatingPill rating={r.promptQualityRating} />
+                        ) : null}
                         <span className="text-xs text-zinc-300">
                           Author · {getAuthorLabel(r)}
                         </span>
@@ -929,6 +971,9 @@ export function FeedbackDashboard(props: {
                   <span className={`rounded-full border px-3 py-0.5 text-xs uppercase ${scoreClass(r.score)}`}>
                     {scoreLabel(r.score)}
                   </span>
+                  {r.promptQualityRating ? (
+                    <FeedbackPromptQualityRatingPill rating={r.promptQualityRating} />
+                  ) : null}
                   <span className="text-xs text-zinc-300">
                     Author · {getAuthorLabel(r)}
                   </span>

@@ -1,0 +1,74 @@
+/* Print layout for in-app similarity report preview (/report page). */
+
+@media print {
+  @page {
+    size: letter;
+    margin: 0.55in;
+  }
+
+  .similarity-report-print .report-eyebrow {
+    letter-spacing: 0.08em !important;
+  }
+
+  .similarity-report-print .report-section {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  .similarity-report-print .report-env-section {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .similarity-report-print .report-env-section:first-of-type {
+    break-before: auto;
+    page-break-before: auto;
+  }
+
+  .similarity-report-print .report-stats-grid {
+    display: table !important;
+    width: auto !important;
+    max-width: 100% !important;
+    border-collapse: collapse !important;
+    margin-bottom: 8pt !important;
+  }
+
+  .similarity-report-print .report-stats-grid > div {
+    display: table-row !important;
+  }
+
+  .similarity-report-print .report-stats-grid dt,
+  .similarity-report-print .report-stats-grid dd {
+    display: table-cell !important;
+    border: 1px solid #d4d4d8 !important;
+    padding: 4pt 8pt !important;
+  }
+
+  .similarity-report-print .report-table {
+    table-layout: fixed !important;
+    width: 100% !important;
+    font-size: 8pt !important;
+  }
+
+  .similarity-report-print .report-table thead {
+    display: table-header-group !important;
+  }
+
+  .similarity-report-print .report-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .similarity-report-print .report-table .col-preview {
+    display: none !important;
+  }
+
+  .similarity-report-print .report-table .col-mono {
+    word-break: break-all !important;
+    font-size: 7.5pt !important;
+  }
+
+  .similarity-report-print .print-hint {
+    display: none !important;
+  }
+}

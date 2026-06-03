@@ -9,6 +9,7 @@ import {
   WRITER_PRECHECK_MAX_ROWS,
   type WriterPrecheckCsvRow,
 } from "@/lib/openclaw-writer-precheck-csv";
+import { formatOpenclawWorldBodyForPrompt } from "@/lib/openclaw-world-body";
 import {
   buildWriterPrecheckAuditLookup,
   findWriterPrecheckPriorAudit,
@@ -136,12 +137,15 @@ async function resolveUserStory(input: {
   if (worldId) {
     const world = await prisma.openclawWorld.findUnique({
       where: { id: worldId },
-      select: { id: true, name: true, body: true },
+      select: { id: true, name: true, body: true, bodyFormat: true },
     });
     if (!world) {
       return { error: "Saved world not found", status: 404 };
     }
-    const body = world.body.trim();
+    const body = formatOpenclawWorldBodyForPrompt(
+      world.body,
+      world.bodyFormat,
+    ).trim();
     if (!body) {
       return { error: "Selected world has empty body text", status: 400 };
     }

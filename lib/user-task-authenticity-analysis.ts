@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
 import type OpenAI from "openai";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import {
-  getUserTaskAuthenticityJsonAbsolute,
-  getUserTaskAuthenticityJsonRelative,
-} from "@/lib/repo-paths";
+import { getCreatedByIdFromExtra } from "@/lib/explore/creator-from-extra";
+import { getEffectiveEnvKey } from "@/lib/prompt-scope-fields";
+import { isProductionLifecycleFromPromptExtra } from "@/lib/task-lifecycle";
+import { limitAuthenticityPromptRowsToMostRecent } from "@/lib/user-task-authenticity-prompt-limit";
+import { enrichAuthenticityTaskResultsFromPromptLibrary } from "@/lib/user-task-authenticity-task-meta";
 import { extractOuterJsonObject } from "@/lib/extract-outer-json-object";
 import { chatCompletionCreateAudited, getChatModel } from "@/lib/llm";
 import {
@@ -13,6 +13,46 @@ import {
   supportsChatJsonObjectResponseFormat,
   type ResolvedLlmConfig,
 } from "@/lib/llm-config";
+import {
+  collectUserTaskAuthenticityUserOptions,
+  filterUserTaskAuthenticityTasks,
+  USER_TASK_AUTHENTICITY_FILTERED_LOAD_LIMIT,
+  USER_TASK_AUTHENTICITY_PAIRWISE_SIMILARITY_LIMIT,
+  USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID,
+  USER_TASK_AUTHENTICITY_UNFILTERED_LOAD_LIMIT,
+  type UserTaskAuthenticityAht,
+  type UserTaskAuthenticityAnalysis,
+  type UserTaskAuthenticityDataSource,
+  type UserTaskAuthenticityInputTask,
+  type UserTaskAuthenticityLlmReview,
+  type UserTaskAuthenticitySignal,
+  type UserTaskAuthenticityTaskResult,
+  type UserTaskAuthenticityUserOption,
+} from "@/lib/user-task-authenticity-types";
+
+export type {
+  UserTaskAuthenticityAnalysis,
+  UserTaskAuthenticityDataSource,
+  UserTaskAuthenticityAht,
+  UserTaskAuthenticityInputTask,
+  UserTaskAuthenticityLlmReview,
+  UserTaskAuthenticityLlmSummary,
+  UserTaskAuthenticityLlmTask,
+  UserTaskAuthenticityRisk,
+  UserTaskAuthenticitySignal,
+  UserTaskAuthenticityTaskResult,
+  UserTaskAuthenticityUserOption,
+} from "@/lib/user-task-authenticity-types";
+
+export {
+  collectUserTaskAuthenticityUserOptions,
+  filterUserTaskAuthenticityTasks,
+  parseUserTaskAuthenticityUserIds,
+  USER_TASK_AUTHENTICITY_FILTERED_LOAD_LIMIT,
+  USER_TASK_AUTHENTICITY_PAIRWISE_SIMILARITY_LIMIT,
+  USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID,
+  USER_TASK_AUTHENTICITY_UNFILTERED_LOAD_LIMIT,
+} from "@/lib/user-task-authenticity-types";
 
 const LLM_TASK_LIMIT = 60;
 const LLM_TASK_BATCH_SIZE = 3;
@@ -24,8 +64,15 @@ const AHT_LLM_NOTE =
   "Optional average handle time. Consider whether a human could write this prompt " +
   "and record the implied actions within this average time.";
 const LLM_REVIEW_SYSTEM_PROMPT =
-  "You audit task prompts only for risk that they were AI generated before submission. " +
-  "Be concise and evidence-first. Do not treat high quality alone as suspicious. " +
+  "You audit task prompts for risk that they were AI-generated before submission. " +
+  "Be concise, evidence-first, and skeptical. " +
+  "AI-generated prompts often exhibit: " +
+  "(1) overly polished or uniform tone, " +
+  "(2) filler words like 'comprehensive', 'leverage', 'streamline', 'delve', 'utilize', 'ensure that', 'robust', 'seamlessly', " +
+  "(3) formulaic structure (e.g. always opening with context, listing numbered steps, closing with a summary), " +
+  "(4) excessive hedging or qualifiers, " +
+  "(5) unnaturally complete coverage of edge cases that a human writing quickly would skip. " +
+  "A prompt does not need multiple tells — even a single strong signal (like a phrase humans rarely use naturally) is worth a moderate-to-high score. " +
   "If AHT is provided, consider whether a human could plausibly write the prompt " +
   "and record the implied actions within that average handle time.";
 const LLM_REVIEW_RESPONSE_SHAPE = {
@@ -102,73 +149,6 @@ class EmptyLlmResponseError extends Error {
   }
 }
 
-export type UserTaskAuthenticityLlmReview = LlmTask & {
-  model: string;
-  modelIndex: number;
-};
-
-export type UserTaskAuthenticityInputTask = {
-  id: string;
-  sourceIndex: number;
-  text: string;
-  title: string | null;
-};
-
-export type UserTaskAuthenticityAht = {
-  raw: string;
-  seconds: number | null;
-};
-
-export type UserTaskAuthenticitySignal = {
-  kind: "ai_generated" | "templated" | "similar" | "translated";
-  score: number;
-  label: string;
-  evidence: string[];
-};
-
-export type UserTaskAuthenticityTaskResult = {
-  id: string;
-  sourceIndex: number;
-  title: string | null;
-  aht: UserTaskAuthenticityAht | null;
-  text: string;
-  textPreview: string;
-  deterministicScore: number;
-  risk: "low" | "medium" | "high";
-  signals: UserTaskAuthenticitySignal[];
-  nearestNeighbor: {
-    id: string;
-    score: number;
-  } | null;
-  templateGroupSize: number;
-  llm: LlmTask | null;
-  llmReviews: UserTaskAuthenticityLlmReview[];
-};
-
-export type UserTaskAuthenticityAnalysis = {
-  jsonRelativePath: string;
-  jsonAbsolutePath: string;
-  jsonExists: boolean;
-  parseError: string | null;
-  runLlm: boolean;
-  llmError: string | null;
-  llmModel: string | null;
-  llmModels: string[];
-  llmTaskLimit: number;
-  llmSkippedTaskCount: number;
-  tasks: UserTaskAuthenticityTaskResult[];
-  summary: {
-    total: number;
-    highRisk: number;
-    mediumRisk: number;
-    lowRisk: number;
-    withLlm: number;
-    averageDeterministicScore: number | null;
-    topSignals: Array<{ kind: UserTaskAuthenticitySignal["kind"]; count: number }>;
-    llmSummary: LlmReport["summary"] | null;
-  };
-};
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -222,6 +202,16 @@ function taskIdFromRow(row: Record<string, unknown>, index: number): string {
   );
 }
 
+function createdByFromRow(row: Record<string, unknown>): string | null {
+  return stringField(row, [
+    "created_by",
+    "created_by_id",
+    "user_id",
+    "author_id",
+    "writer_id",
+  ]);
+}
+
 function parseAhtSeconds(raw: string): number | null {
   const text = raw.trim().toLowerCase();
   const clock = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
@@ -259,6 +249,217 @@ export function parseUserTaskAuthenticityAht(
   };
 }
 
+type PromptRowForAuthenticity = {
+  id: string;
+  body: string;
+  sourceId: string | null;
+  sourceKey: string | null;
+  projectKey: string;
+  envKey: string | null;
+  extra: unknown;
+  sourceCreated: Date | null;
+  createdAt: Date;
+};
+
+export function projectLabelFromPromptScope(input: {
+  projectKey?: string | null;
+  extra?: unknown;
+}): string | null {
+  const extra = asRecord(input.extra);
+  const name =
+    typeof extra?.project_name === "string" && extra.project_name.trim()
+      ? extra.project_name.trim()
+      : null;
+  const keyFromColumn = input.projectKey?.trim() || null;
+  const keyFromExtra =
+    (typeof extra?.project_key === "string" && extra.project_key.trim()) ||
+    (typeof extra?.import_project_key === "string" && extra.import_project_key.trim()) ||
+    null;
+  const key = keyFromColumn || keyFromExtra;
+
+  if (name && key && name.toLowerCase() !== key.toLowerCase()) {
+    return `${name} (${key})`;
+  }
+  return name ?? key ?? null;
+}
+
+export function createdAtIsoFromPromptRow(row: {
+  sourceCreated: Date | null;
+  createdAt: Date;
+  extra?: unknown;
+}): string | null {
+  if (row.sourceCreated) return row.sourceCreated.toISOString();
+  const extra = asRecord(row.extra);
+  const createdAt = extra?.created_at;
+  if (typeof createdAt === "string") {
+    const parsed = Date.parse(createdAt);
+    if (!Number.isNaN(parsed)) return new Date(parsed).toISOString();
+  }
+  return row.createdAt.toISOString();
+}
+
+export function promptRowsToAuthenticityInputTasks(
+  rows: PromptRowForAuthenticity[],
+): { tasks: UserTaskAuthenticityInputTask[]; skippedEmptyBody: number } {
+  let skippedEmptyBody = 0;
+  const tasks: UserTaskAuthenticityInputTask[] = [];
+
+  rows.forEach((row, index) => {
+    const text = row.body.trim();
+    if (!text) {
+      skippedEmptyBody += 1;
+      return;
+    }
+    tasks.push({
+      id: row.sourceKey?.trim() || row.sourceId?.trim() || row.id,
+      sourceIndex: index,
+      title: null,
+      text,
+      createdBy: getCreatedByIdFromExtra(row.extra),
+      project: projectLabelFromPromptScope(row),
+      environment: getEffectiveEnvKey(row),
+      createdAtIso: createdAtIsoFromPromptRow(row),
+    });
+  });
+
+  return { tasks, skippedEmptyBody };
+}
+
+const promptSelectForAuthenticity = {
+  id: true,
+  body: true,
+  sourceId: true,
+  sourceKey: true,
+  projectKey: true,
+  envKey: true,
+  extra: true,
+  sourceCreated: true,
+  createdAt: true,
+} as const;
+
+function dedupePromptRows(rows: PromptRowForAuthenticity[]): PromptRowForAuthenticity[] {
+  const seen = new Set<string>();
+  const out: PromptRowForAuthenticity[] = [];
+  for (const row of rows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push(row);
+  }
+  return out;
+}
+
+export async function loadAuthenticityAuthorOptionsFromPrisma(
+  prisma: PrismaClient,
+  nameByUserId: Map<string, string>,
+): Promise<UserTaskAuthenticityUserOption[]> {
+  const rows = await prisma.prompt.findMany({
+    select: { extra: true },
+  });
+  return collectUserTaskAuthenticityUserOptions(
+    rows.map((row) => ({ createdBy: getCreatedByIdFromExtra(row.extra) })),
+    nameByUserId,
+  );
+}
+
+async function loadInputTasksFromPromptLibrary(
+  prisma: PrismaClient,
+  opts: {
+    userIds?: string[];
+    productionLifecycleOnly?: boolean;
+    /** Keep only the N most recent tasks (per author when filtering by user). */
+    maxTasks?: number;
+  },
+): Promise<{
+  tasks: UserTaskAuthenticityInputTask[];
+  skippedEmptyBody: number;
+  promptCount: number;
+  truncated: boolean;
+  loadLimit: number;
+}> {
+  const promptCount = await prisma.prompt.count();
+  const userFilterActive = (opts.userIds?.length ?? 0) > 0;
+  const loadLimit = userFilterActive
+    ? USER_TASK_AUTHENTICITY_FILTERED_LOAD_LIMIT
+    : USER_TASK_AUTHENTICITY_UNFILTERED_LOAD_LIMIT;
+
+  let rows: PromptRowForAuthenticity[] = [];
+
+  if (userFilterActive) {
+    const knownIds =
+      opts.userIds?.filter((id) => id !== USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID) ?? [];
+    const includeUnknown =
+      opts.userIds?.includes(USER_TASK_AUTHENTICITY_UNKNOWN_AUTHOR_ID) ?? false;
+
+    if (knownIds.length > 0) {
+      const authorIds = [
+        ...new Set(
+          knownIds.flatMap((id) => {
+            const trimmed = id.trim();
+            const lower = trimmed.toLowerCase();
+            return lower === trimmed ? [trimmed] : [trimmed, lower];
+          }),
+        ),
+      ];
+      const knownRows = await prisma.prompt.findMany({
+        where: {
+          OR: authorIds.map((id) => ({
+            extra: { path: "created_by", equals: id },
+          })),
+        },
+        select: promptSelectForAuthenticity,
+        orderBy: [{ sourceCreated: "desc" }, { createdAt: "desc" }],
+        take: loadLimit,
+      });
+      rows.push(...knownRows);
+    }
+
+    if (includeUnknown) {
+      const candidates = await prisma.prompt.findMany({
+        select: promptSelectForAuthenticity,
+        orderBy: [{ sourceCreated: "desc" }, { createdAt: "desc" }],
+        take: loadLimit,
+      });
+      rows.push(
+        ...candidates.filter((row) => !getCreatedByIdFromExtra(row.extra)),
+      );
+    }
+
+    rows = dedupePromptRows(rows).slice(0, loadLimit);
+  } else {
+    rows = await prisma.prompt.findMany({
+      select: promptSelectForAuthenticity,
+      orderBy: [{ sourceCreated: "desc" }, { createdAt: "desc" }],
+      take: loadLimit,
+    });
+  }
+
+  if (opts.productionLifecycleOnly) {
+    rows = rows.filter((row) => isProductionLifecycleFromPromptExtra(row.extra));
+  }
+
+  const rowCountBeforeMax = rows.length;
+  if (opts.maxTasks != null && opts.maxTasks > 0) {
+    rows = limitAuthenticityPromptRowsToMostRecent(
+      rows,
+      opts.maxTasks,
+      userFilterActive,
+    );
+  }
+
+  const { tasks, skippedEmptyBody } = promptRowsToAuthenticityInputTasks(rows);
+  const truncated =
+    rowCountBeforeMax > rows.length ||
+    (userFilterActive ? rowCountBeforeMax >= loadLimit : promptCount > rowCountBeforeMax);
+
+  return {
+    tasks,
+    skippedEmptyBody,
+    promptCount,
+    truncated,
+    loadLimit,
+  };
+}
+
 function parseInputTasks(raw: unknown): UserTaskAuthenticityInputTask[] {
   let rows: unknown[] = [];
   if (Array.isArray(raw)) {
@@ -289,6 +490,10 @@ function parseInputTasks(raw: unknown): UserTaskAuthenticityInputTask[] {
         sourceIndex: index,
         title: stringField(obj, ["title", "name"]),
         text,
+        createdBy: createdByFromRow(obj),
+        project: stringField(obj, ["project", "project_name", "projectName"]),
+        environment: stringField(obj, ["environment", "env_key", "envKey"]),
+        createdAtIso: stringField(obj, ["created_at", "createdAtIso", "createdAt"]),
       };
     })
     .filter((row): row is UserTaskAuthenticityInputTask => row != null);
@@ -375,6 +580,35 @@ const AI_STYLE_PHRASES = [
   "polished",
   "detailed analysis",
   "best practices",
+  "leverage",
+  "utilize",
+  "delve",
+  "streamline",
+  "furthermore",
+  "moreover",
+  "it's important to note",
+  "it is important to note",
+  "it is worth noting",
+  "in order to",
+  "in today's",
+  "play a crucial role",
+  "tapestry",
+  "landscape",
+  "multifaceted",
+  "holistic",
+  "cutting-edge",
+  "navigate",
+  "seamlessly",
+  "foster",
+  "spearhead",
+  "paradigm",
+  "synergy",
+  "pivotal",
+  "meticulous",
+  "intricate",
+  "nuanced",
+  "as an ai",
+  "as a language model",
 ];
 
 const TRANSLATION_PHRASES = [
@@ -394,7 +628,13 @@ function scoreAiStyle(text: string): UserTaskAuthenticitySignal {
   const semicolonCount = (text.match(/;/g) ?? []).length;
   const listy = (text.match(/\b(first|second|third|finally|additionally)\b/gi) ?? [])
     .length;
-  const score = Math.min(100, hits.length * 14 + semicolonCount * 3 + listy * 5);
+  const emDash = (text.match(/—/g) ?? []).length;
+  const colonListPattern = (text.match(/:\s*\n/g) ?? []).length;
+  const coOccurrenceBonus = hits.length >= 3 ? 15 : hits.length >= 2 ? 8 : 0;
+  const score = Math.min(
+    100,
+    hits.length * 10 + coOccurrenceBonus + semicolonCount * 3 + listy * 5 + emDash * 2 + colonListPattern * 4,
+  );
   return {
     kind: "ai_generated",
     score,
@@ -441,7 +681,6 @@ function buildSimilarityContext(
   tasks: UserTaskAuthenticityInputTask[],
 ): SimilarityContext[] {
   const tokenLists = tasks.map((task) => tokenize(task.text));
-  const shingleSets = tokenLists.map((tokens) => shingles(tokens));
   const templateGroups = new Map<string, number>();
   for (const tokens of tokenLists) {
     const key = templateKey(tokens);
@@ -449,6 +688,14 @@ function buildSimilarityContext(
     templateGroups.set(key, (templateGroups.get(key) ?? 0) + 1);
   }
 
+  if (tasks.length > USER_TASK_AUTHENTICITY_PAIRWISE_SIMILARITY_LIMIT) {
+    return tasks.map((task, i) => ({
+      nearestNeighbor: null,
+      templateGroupSize: templateGroups.get(templateKey(tokenLists[i]!)) ?? 1,
+    }));
+  }
+
+  const shingleSets = tokenLists.map((tokens) => shingles(tokens));
   return tasks.map((task, i) => {
     let best: { id: string; score: number } | null = null;
     for (let j = 0; j < tasks.length; j++) {
@@ -496,17 +743,22 @@ function deterministicResults(
           : [],
     });
 
-    const score = Math.min(
-      100,
-      Math.round(
-        signals.reduce((sum, signal) => sum + signal.score, 0) / Math.max(1, signals.length),
-      ),
-    );
+    const sorted = signals.map((s) => s.score).sort((a, b) => b - a);
+    const maxSignal = sorted[0] ?? 0;
+    const restAvg =
+      sorted.length > 1
+        ? sorted.slice(1).reduce((sum, s) => sum + s, 0) / (sorted.length - 1)
+        : 0;
+    const score = Math.min(100, Math.round(maxSignal * 0.6 + restAvg * 0.4));
 
     return {
       id: task.id,
       sourceIndex: task.sourceIndex,
       title: task.title,
+      createdBy: task.createdBy,
+      project: task.project,
+      environment: task.environment,
+      createdAtIso: task.createdAtIso,
       aht: null,
       text: task.text,
       textPreview: textPreview(task.text),
@@ -1084,31 +1336,49 @@ function normalizeLlmReport(raw: unknown): LlmReport {
 
 export async function analyzeUserTaskAuthenticity(
   prisma: PrismaClient,
-  opts: { runLlm: boolean; models?: string[]; aht?: string | null },
+  opts: {
+    runLlm: boolean;
+    models?: string[];
+    aht?: string | null;
+    userIds?: string[];
+    authorCount?: number;
+    /** When true, only prompts with `task_lifecycle_status` = production are included. */
+    productionLifecycleOnly?: boolean;
+    /** Keep only the N most recent tasks (per author when `userIds` is set). */
+    maxTasks?: number;
+  },
 ): Promise<UserTaskAuthenticityAnalysis> {
-  const jsonRelativePath = getUserTaskAuthenticityJsonRelative();
-  const jsonAbsolutePath = getUserTaskAuthenticityJsonAbsolute();
-  const jsonExists = existsSync(jsonAbsolutePath);
-  let parseError: string | null = null;
+  let loadError: string | null = null;
   let inputTasks: UserTaskAuthenticityInputTask[] = [];
+  let skippedEmptyBody = 0;
+  let promptCount = 0;
+  let truncated = false;
+  let loadLimit = USER_TASK_AUTHENTICITY_UNFILTERED_LOAD_LIMIT;
 
-  if (jsonExists) {
-    try {
-      const raw = JSON.parse(readFileSync(jsonAbsolutePath, "utf8")) as unknown;
-      inputTasks = parseInputTasks(raw);
-    } catch (e) {
-      parseError = e instanceof Error ? e.message : "Failed to parse JSON";
-    }
+  try {
+    const loaded = await loadInputTasksFromPromptLibrary(prisma, {
+      userIds: opts.userIds,
+      productionLifecycleOnly: opts.productionLifecycleOnly,
+      maxTasks: opts.maxTasks,
+    });
+    inputTasks = loaded.tasks;
+    skippedEmptyBody = loaded.skippedEmptyBody;
+    promptCount = loaded.promptCount;
+    truncated = loaded.truncated;
+    loadLimit = loaded.loadLimit;
+  } catch (e) {
+    loadError = e instanceof Error ? e.message : "Failed to load prompts";
   }
 
-  let tasks = deterministicResults(inputTasks);
+  const scopedInputTasks = filterUserTaskAuthenticityTasks(inputTasks, opts.userIds);
+  let tasks = deterministicResults(scopedInputTasks);
   let llmError: string | null = null;
   let llmModel: string | null = null;
   let llmModels: string[] = [];
   let llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"] = null;
   const reviewAht = parseUserTaskAuthenticityAht(opts.aht);
 
-  if (opts.runLlm && tasks.length > 0 && !parseError) {
+  if (opts.runLlm && tasks.length > 0 && !loadError) {
     try {
       const { report, models, modelReports } = await runLlmReview(
         prisma,
@@ -1136,21 +1406,33 @@ export async function analyzeUserTaskAuthenticity(
     }
   }
 
+  const dataSource: UserTaskAuthenticityDataSource = {
+    kind: "prompt_library",
+    promptCount,
+    loadedTaskCount: tasks.length,
+    authorCount: opts.authorCount ?? 0,
+    skippedEmptyBody,
+    truncated,
+    loadLimit,
+  };
+
+  if (tasks.length > 0 && !loadError) {
+    tasks = await enrichAuthenticityTaskResultsFromPromptLibrary(prisma, tasks);
+  }
+
   return {
-    jsonRelativePath,
-    jsonAbsolutePath,
-    jsonExists,
-    parseError,
+    dataSource: dataSource,
+    loadError: loadError,
     runLlm: opts.runLlm,
-    llmError,
-    llmModel,
-    llmModels,
+    llmError: llmError,
+    llmModel: llmModel,
+    llmModels: llmModels,
     llmTaskLimit: LLM_TASK_LIMIT,
     llmSkippedTaskCount: Math.max(0, tasks.length - LLM_TASK_LIMIT),
-    tasks,
+    tasks: tasks,
     summary: {
       ...summarize(tasks),
-      llmSummary,
+      llmSummary: llmSummary,
     },
   };
 }

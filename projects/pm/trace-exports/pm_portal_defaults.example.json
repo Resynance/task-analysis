@@ -1,0 +1,6 @@
+{
+  "portal_project_id": "d756bea1-7e00-4dc6-abfb-69c2cb19cb1c",
+  "team_id": "7a8bb3df-b63c-4d87-98d8-105a94350324",
+  "supabase_url": "https://your-project-ref.supabase.co",
+  "supabase_anon_key": "your-publishable-anon-jwt"
+}

@@ -21,10 +21,15 @@ export default function IngestDataPage() {
         );
         return;
       }
-      setNotice(
+      const warnings = Array.isArray(data.warnings)
+        ? data.warnings.filter((w): w is string => typeof w === "string")
+        : [];
+      const base =
         typeof data.message === "string"
           ? data.message
-          : "Ingest completed.",
+          : "Ingest completed.";
+      setNotice(
+        warnings.length > 0 ? `${base}\n\n${warnings.join("\n")}` : base,
       );
     } catch {
       setError("Request failed");
@@ -53,8 +58,9 @@ export default function IngestDataPage() {
         </h1>
         <p className="mt-3 text-zinc-400">
           Import prompt JSON or CSV exports from <code>Prompts/</code> or{" "}
-          <code>prompts/</code> (each top-level file or nested folder is a project), and QA feedback CSV files
-          under <code>feedback/samples/</code> (small fixtures in git) or{" "}
+          <code>prompts/</code> (each top-level file or nested folder is a project), and QA feedback CSV
+          files under <code>feedback/</code>: top-level <code>*.csv</code> (export drops),{" "}
+          <code>feedback/samples/</code> (small fixtures in git), or{" "}
           <code>feedback/&lt;project&gt;/&lt;environment&gt;.csv</code> (local exports only, not
           committed) so feedback lines up with prompt projects and evaluation environments.
         </p>
@@ -71,7 +77,9 @@ export default function IngestDataPage() {
         </button>
         <p className="mt-3 text-xs text-zinc-500">
           Runs the server-side ingest job and upserts prompt rows plus feedback
-          rows in the local database.
+          rows in the local database. JSON files under <code>prompts/</code> that
+          are not task exports (e.g. <code>pass_at_k_scores.json</code>) are
+          skipped automatically; move them elsewhere if you prefer a clean folder.
         </p>
 
         {notice ? (

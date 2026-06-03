@@ -1,5 +1,9 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getLlmEnvDefaults } from "@/lib/env";
+import {
+  validateOpenRouterApiKeyForUse,
+  validateRemoteApiKeyForUse,
+} from "@/lib/llm-api-key";
 
 /**
  * Resolves effective LLM settings from **SQLite app settings** plus `lib/env` fallbacks, and
@@ -17,6 +21,10 @@ export type ResolvedLlmConfig = {
   openrouterApiKey: string | null;
   lmstudioBaseUrl: string;
   lmstudioModel: string;
+  /** Effective parallel batch size when provider is lmstudio (from DB or env). */
+  lmstudioConcurrency: number;
+  /** Effective parallel batch size when provider is openrouter (from DB or env). */
+  openrouterConcurrency: number;
   remoteApiBaseUrl: string;
   remoteApiModel: string;
   remoteApiKey: string | null;
@@ -30,6 +38,32 @@ export type ResolvedLlmConfig = {
 
 function pick<T>(db: T | null | undefined, env: T): T {
   return db !== null && db !== undefined && db !== "" ? db : env;
+}
+
+function pickInt(
+  db: number | null | undefined,
+  env: number,
+): number {
+  if (db !== null && db !== undefined && Number.isFinite(db) && db >= 1) {
+    return Math.min(Math.floor(db), 32);
+  }
+  return env;
+}
+
+function clampBatchConcurrency(n: number): number {
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(Math.floor(n), 32);
+}
+
+/** Batch analyze parallelism for the active provider (prompt/feedback analyze-pending). */
+export function getLlmBatchConcurrency(cfg: ResolvedLlmConfig): number {
+  const n =
+    cfg.provider === "lmstudio"
+      ? cfg.lmstudioConcurrency
+      : cfg.provider === "openrouter"
+        ? cfg.openrouterConcurrency
+        : 1;
+  return clampBatchConcurrency(n);
 }
 
 function normalizeStoredProvider(raw: string | null | undefined): LlmProviderId {
@@ -46,15 +80,21 @@ export function supportsChatJsonObjectResponseFormat(
 }
 
 export function assertLlmConfigured(cfg: ResolvedLlmConfig): void {
-  if (cfg.provider === "openrouter" && !cfg.openrouterApiKey?.trim()) {
-    throw new Error(
-      "OpenRouter requires an API key. Add one in LLM settings or set OPENROUTER_API_KEY in the environment.",
-    );
+  if (cfg.provider === "openrouter") {
+    if (!cfg.openrouterApiKey?.trim()) {
+      throw new Error(
+        "OpenRouter requires an API key. Add one in LLM settings or set OPENROUTER_API_KEY in the environment.",
+      );
+    }
+    validateOpenRouterApiKeyForUse(cfg.openrouterApiKey);
   }
-  if (cfg.provider === "remote_api" && !cfg.remoteApiKey?.trim()) {
-    throw new Error(
-      "Hosted OpenAI-compatible API requires an API key. Add one in LLM settings or set REMOTE_API_KEY or OPENAI_API_KEY in the environment.",
-    );
+  if (cfg.provider === "remote_api") {
+    if (!cfg.remoteApiKey?.trim()) {
+      throw new Error(
+        "Hosted OpenAI-compatible API requires an API key. Add one in LLM settings or set REMOTE_API_KEY or OPENAI_API_KEY in the environment.",
+      );
+    }
+    validateRemoteApiKeyForUse(cfg.remoteApiKey);
   }
 }
 
@@ -77,6 +117,8 @@ export async function resolveLlmConfig(
         openrouterApiKey: null,
         lmstudioBaseUrl: env.lmstudioBaseUrl,
         lmstudioModel: env.lmstudioModel,
+        lmstudioConcurrency: env.lmstudioConcurrency,
+        openrouterConcurrency: env.openrouterConcurrency,
         remoteApiBaseUrl: env.remoteApiBaseUrl,
         remoteApiModel: env.remoteApiModel,
         remoteApiKey: null,
@@ -114,6 +156,11 @@ export async function resolveLlmConfig(
     openrouterApiKey: effectiveOpenrouterKey,
     lmstudioBaseUrl: pick(row.lmstudioBaseUrl, env.lmstudioBaseUrl),
     lmstudioModel: pick(row.lmstudioModel, env.lmstudioModel),
+    lmstudioConcurrency: pickInt(row.lmstudioConcurrency, env.lmstudioConcurrency),
+    openrouterConcurrency: pickInt(
+      row.openrouterConcurrency,
+      env.openrouterConcurrency,
+    ),
     remoteApiBaseUrl: pick(row.remoteApiBaseUrl, env.remoteApiBaseUrl),
     remoteApiModel: pick(row.remoteApiModel, env.remoteApiModel),
     remoteApiKey: effectiveRemoteKey,

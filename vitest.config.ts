@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": root,
+      "server-only": path.join(root, "vitest-stubs/server-only.ts"),
     },
   },
   test: {
@@ -42,6 +43,7 @@ export default defineConfig({
         "lib/filter-prompts-by-project.ts",
         "lib/filter-prompts-by-env.ts",
         "lib/feedback-qa-outcome.ts",
+        "lib/feedback-prompt-quality-rating.ts",
         "lib/openclaw-writer-precheck-csv.ts",
       ],
       exclude: ["**/*.d.ts", "**/*.{test,spec}.{ts,tsx}"],

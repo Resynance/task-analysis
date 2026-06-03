@@ -5,6 +5,7 @@ import {
   filterRecentOnboardSummariesByFeedbackCount,
   filterRecentOnboardSummariesByEnvironment,
   filterRecentOnboardSummariesByProject,
+  parseOnboardJoinDateFromCsvCell,
   parseRecentOnboardEmailsCsv,
   prepareRecentOnboardsList,
   RECENT_ONBOARDS_MIN_FEEDBACK_RECORDS,
@@ -43,6 +44,8 @@ function summary(
   return {
     email,
     rowNumber: 1,
+    dateJoinedLabel: null,
+    dateJoinedIso: null,
     userId: "user-1",
     userKey: "id:user-1",
     encodedUserKey: "id%3Auser-1",
@@ -69,15 +72,47 @@ function summary(
   };
 }
 
+describe("parseOnboardJoinDateFromCsvCell", () => {
+  it("parses ISO join dates", () => {
+    const parsed = parseOnboardJoinDateFromCsvCell("2026-05-01T12:00:00.000Z");
+    expect(parsed.dateJoinedIso).toBe("2026-05-01T12:00:00.000Z");
+    expect(parsed.dateJoinedLabel).toBe("2026-05-01T12:00:00.000Z");
+  });
+});
+
 describe("parseRecentOnboardEmailsCsv", () => {
+  it("reads join date columns when present", () => {
+    const parsed = parseRecentOnboardEmailsCsv(
+      "email,date_joined_raw\nwriter@example.com,2026-05-10T00:00:00.000Z\n",
+    );
+    expect(parsed.emails).toEqual([
+      {
+        email: "writer@example.com",
+        rowNumber: 2,
+        dateJoinedLabel: "2026-05-10T00:00:00.000Z",
+        dateJoinedIso: "2026-05-10T00:00:00.000Z",
+      },
+    ]);
+  });
+
   it("reads an email header, normalizes emails, and reports duplicates", () => {
     const parsed = parseRecentOnboardEmailsCsv(
       "Email Address,notes\nOne@Example.com,first\none@example.com,dupe\nTWO@example.com,second\n",
     );
 
     expect(parsed.emails).toEqual([
-      { email: "one@example.com", rowNumber: 2 },
-      { email: "two@example.com", rowNumber: 4 },
+      {
+        email: "one@example.com",
+        rowNumber: 2,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
+      {
+        email: "two@example.com",
+        rowNumber: 4,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
     ]);
     expect(parsed.duplicateEmails).toEqual(["one@example.com"]);
     expect(parsed.invalidRows).toEqual([]);
@@ -89,7 +124,12 @@ describe("parseRecentOnboardEmailsCsv", () => {
     );
 
     expect(parsed.emails).toEqual([
-      { email: "person@example.com", rowNumber: 1 },
+      {
+        email: "person@example.com",
+        rowNumber: 1,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
     ]);
     expect(parsed.invalidRows).toEqual([
       { rowNumber: 2, value: "not-an-email, Invalid" },
@@ -102,7 +142,12 @@ describe("parseRecentOnboardEmailsCsv", () => {
     );
 
     expect(parsed.emails).toEqual([
-      { email: "person@example.com", rowNumber: 2 },
+      {
+        email: "person@example.com",
+        rowNumber: 2,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
     ]);
     expect(parsed.invalidRows).toEqual([]);
   });
@@ -113,9 +158,24 @@ describe("parseRecentOnboardEmailsCsv", () => {
     );
 
     expect(parsed.emails).toEqual([
-      { email: "one@example.com", rowNumber: 1 },
-      { email: "two@example.com", rowNumber: 1 },
-      { email: "three@example.com", rowNumber: 2 },
+      {
+        email: "one@example.com",
+        rowNumber: 1,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
+      {
+        email: "two@example.com",
+        rowNumber: 1,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
+      {
+        email: "three@example.com",
+        rowNumber: 2,
+        dateJoinedLabel: null,
+        dateJoinedIso: null,
+      },
     ]);
     expect(parsed.invalidRows).toEqual([]);
   });

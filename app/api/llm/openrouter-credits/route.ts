@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveLlmConfig } from "@/lib/llm-config";
 import { fetchOpenRouterCredits } from "@/lib/openrouter-credits";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const fresh = request.nextUrl.searchParams.get("fresh") === "1";
   let cfg;
   try {
     cfg = await resolveLlmConfig(prisma);
@@ -16,7 +17,7 @@ export async function GET() {
   }
 
   try {
-    const snapshot = await fetchOpenRouterCredits(cfg);
+    const snapshot = await fetchOpenRouterCredits(cfg, { fresh });
     return NextResponse.json({
       show: true as const,
       ok: true as const,

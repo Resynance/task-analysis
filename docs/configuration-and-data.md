@@ -19,58 +19,38 @@ On-disk roots for trace exports and PM / transcript failure analysis are resolve
 - **`TASK_ANALYSIS_TRACE_EXPORTS_DIR`** — repo-relative directory containing trace scripts, `workflow-steps-by-task/`, `reports/`, etc. Default: `projects/openclaw/trace-exports`.
 - **`TASK_ANALYSIS_PM_FAILURE_DIR`** — repo-relative root for `task_*` transcript folders and `reports/`. Default: `projects/pm/gpt-failure analysis`.
 - **`TASK_ANALYSIS_RECENT_ONBOARDS_CSV`** — repo-relative CSV file containing recent onboard emails. Default: `projects/recent-onboards/onboards.csv`.
-- **`TASK_ANALYSIS_USER_TASK_AUTHENTICITY_JSON`** — repo-relative JSON for the user task authenticity review. Default: `projects/user-task-authenticity/tasks.json`.
+- **`TASK_ANALYSIS_USER_TASK_AUTHENTICITY_JSON`** — legacy (unused). User task authenticity now reads from the **`Prompt`** table in SQLite.
 
 Use forward slashes; `..` and absolute paths are rejected (falls back to defaults). **`npm run check:push-data`** loads `TASK_ANALYSIS_*` from `.env` when present so custom trees are deny-listed the same way as the built-in paths.
 
 **Never commit:** `.env`, API keys, JWTs, or HAR captures. Use local env files ignored by git (see `.gitignore`).
 
-#### Fresh clone: empty `projects/`
+#### `projects/` layout (private repo)
 
-In a **public clone**, git only tracks **`projects/.gitkeep`**. The rest of `projects/` is intentionally **empty and gitignored** so local exports, scripts, and folder names never enter the remote history.
+This repository is **private**. Under **`projects/`** we **track logic** (Python exporters, `fleet-api-config.json`, briefs, README) and **exclude data** (exports, snapshots, CSV rosters, archives, HAR, cookies). See **`projects/README.md`** and **`tooling/project-data-ignore-patterns.mjs`**.
 
-- The app does **not** scaffold these trees at startup; paths are joined from the repo root (`process.cwd()`). Until you create the directories below (or set **`TASK_ANALYSIS_*`** to other repo-relative folders you create), disk-backed special-project UIs will see **missing scripts or empty directories** — that is expected until you populate them.
+Disk-backed UIs join paths from the repo root (`process.cwd()`). **Data** directories may be empty on a fresh clone until you run an export or refresh; **scripts and config** should come from git when committed.
 
-#### What to add locally for disk-backed special projects
+#### Special project folders
 
-Use the **defaults** below unless you override with **`TASK_ANALYSIS_TRACE_EXPORTS_DIR`** / **`TASK_ANALYSIS_PM_FAILURE_DIR`**. Script basenames match **`lib/openclaw-trace-exports.ts`**.
+Use the **defaults** below unless you override with **`TASK_ANALYSIS_*`**. Script basenames match **`lib/openclaw-trace-exports.ts`**.
 
 1. **OpenClaw trace exports** (`/special-projects/openclaw`) — default root **`projects/openclaw/trace-exports/`**
-   - Python scripts the UI invokes: **`export_openclaw_production_tasks.py`**, **`export_openclaw_task_workflow_steps.py`**, **`audit_trace_workflow_steps.py`**.
-   - **`workflow-steps-by-task/`** — per-task workflow JSON produced by the step exporter.
-   - **`reports/`** — Markdown workflow audits (`task_*.md`, etc.) used by the trace overview and writer pre-check “prior audit” matching.
-   - Optional: **`tasks_created_after_export.json`** at the trace-export root (task list export). Optional: **`openclaw_portal_defaults.json`** next to the scripts for Supabase/portal defaults (secrets belong only in local files or env — see API copy in `get-tasks` and `lib/openclaw-portal-defaults-file.ts`).
-   - Task exports default to **all lifecycle states** (`any`). Narrow the lifecycle field only when you intentionally want a subset such as `staging,production`.
+   - **Tracked:** Python scripts the UI invokes — **`export_openclaw_production_tasks.py`**, **`export_openclaw_task_workflow_steps.py`**, **`audit_trace_workflow_steps.py`**, etc.
+   - **Data (gitignored):** **`workflow-steps-by-task/`**, **`reports/`**, task list JSON, logs, cookie/env scratch.
+   - Optional: **`openclaw_portal_defaults.json`** next to the scripts (keep secrets in `.env.local` only — gitignored under `projects/`).
+   - Task exports default to **all lifecycle states** (`any`).
 
-2. **PM GPT failure analysis** (`/special-projects/pmgpt-failure-analysis`) — default root **`projects/pm/gpt-failure analysis/`** (folder name includes a **space**, matching the default constant)
-   - One subdirectory per task: **`task_<id>/`** containing transcript **`run*.json`** files (see **`lib/pmgpt-failure-analysis.ts`** and `isSafeTaskDirName`).
-   - **`reports/`** under that root for generated **`task_*.md`** reports and **`pmgpt-failure-overview.md`**.
+2. **PM GPT failure analysis** (`/special-projects/pmgpt-failure-analysis`) — default root **`projects/pm/gpt-failure analysis/`**
+   - **Data (gitignored):** **`task_<id>/`** transcript folders, **`reports/`** output.
 
 3. **Recent onboard task quality** (`/special-projects/recent-onboards`) — default CSV **`projects/recent-onboards/onboards.csv`**
-   - Minimal CSV shape:
-     ```csv
-     email
-     person@example.com
-     other@example.com
-     ```
-   - The report maps each email through **`users/users.json`** to find the imported user id, then matches authored prompts via prompt metadata **`extra.created_by`**. If an email is not present in `users/users.json`, it appears as unmatched.
-   - Header names such as **`email`** or **`email_address`** are accepted; without a recognized header, the first CSV column is treated as the email list.
+   - **Data (gitignored):** any **`*.csv`** under `projects/`.
+   - Maps emails through **`users/users.json`** (also gitignored) to imported user ids.
 
-4. **User task authenticity review** (`/special-projects/user-task-authenticity`) — default JSON **`projects/user-task-authenticity/tasks.json`**
-   - Minimal JSON shape:
-     ```json
-     {
-       "tasks": [
-         { "id": "task_1", "prompt": "..." },
-         { "id": "task_2", "prompt": "..." }
-       ]
-     }
-     ```
-   - A top-level array is also accepted. Text can live in **`prompt`**, **`body`**, **`text`**, **`task`**, **`content`**, **`instruction`**, **`user_prompt`**, or **`description`**.
-   - The page analyzes every task with extractable prompt text, regardless of lifecycle or review status.
-   - The page shows deterministic evidence immediately. LLM-assisted review runs only when requested from the UI, using three configured model IDs and a median consensus score. Optional AHT is provided in the UI for the run, not in the JSON; values may be numeric seconds, clock-style durations like **`1:30`**, or unit-based durations like **`2 min`**.
+4. **Offboarding / senior review flags** — **Tracked:** `fleet-api-config.json` wiring. **Data (gitignored):** `fleet-tasks/`, `snapshot.json`, dashboard state JSON, slackdump archives.
 
-You may add **other** subtrees under `projects/` for your own workflows (for example additional Python exporters); they remain ignored by git as long as they stay under `projects/`. If you point **`TASK_ANALYSIS_*`** at paths **outside** `projects/`, maintain your own `.gitignore` rules and never commit secrets or customer data.
+You may add other subtrees under `projects/`; follow the same **logic vs data** split. If you point **`TASK_ANALYSIS_*`** outside `projects/`, add matching data-only ignore rules.
 
 ## App settings (SQLite)
 
@@ -92,12 +72,13 @@ Imports populate `sourceId`, `sourceKey`, `projectKey`, `envKey`, and structured
 
 Header badges (`components/llm-status-badge.tsx`, `components/openrouter-credits-badge.tsx`) reflect configuration and optional OpenRouter credits refresh (`lib/openrouter-credits*.ts`).
 
-## Public repository hygiene
+## Repository hygiene (private)
 
-- **`projects/`** — The whole directory is **gitignored** (except `projects/.gitkeep` so the folder exists in a fresh clone). Put trace-export scripts, transcripts, audits, and any paths that must not appear in a public repo **only** under `projects/` locally. If anything under `projects/` was committed before this policy, run `git rm -r --cached projects/` (keeping `.gitkeep` if you re-add it), then commit.
-- **`npm run check:push-data`** — `tooling/check-push-data.mjs` fails if any path under `projects/` is tracked, plus other deny rules (datasets, build dirs, etc.). It also treats paths under custom **`TASK_ANALYSIS_*`** roots from `.env` like tracked secrets if those roots sit outside `projects/`.
-- **Sample / export JSON** elsewhere may still contain realistic-looking fixture text. For a public repo, prefer synthetic fixtures or truncated samples.
-- If you set **`TASK_ANALYSIS_TRACE_EXPORTS_DIR`** or **`TASK_ANALYSIS_PM_FAILURE_DIR`** to directories **outside** `projects/`, add matching `.gitignore` rules for those folders so local data is not pushed by mistake.
+- **`projects/`** — Commit **logic** (scripts, `fleet-api-config.json`, docs). **Do not commit data** — see **`projects/README.md`**. `npm run check:push-data` enforces the same deny patterns as `.gitignore`.
+- **`prompts/`**, **`Prompts/`**, **`users/*.json`** — still **data only** (`.gitkeep` may be tracked).
+- **Never commit:** `.env`, cookies, JWTs, HAR files, sqlite archives, CSV rosters with PII.
+- **`npm run check:push-data`** — fails on tracked data paths, secrets, and build artifacts. Custom **`TASK_ANALYSIS_*`** roots from `.env` are deny-listed when set outside `projects/`.
+- If you set **`TASK_ANALYSIS_TRACE_EXPORTS_DIR`** or **`TASK_ANALYSIS_PM_FAILURE_DIR`** outside `projects/`, add matching data-only `.gitignore` rules for those trees.
 
 ## Prisma
 

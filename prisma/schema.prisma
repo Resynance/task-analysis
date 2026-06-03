@@ -29,6 +29,8 @@ model LlmSettings {
   openrouterApiKey      String?
   lmstudioBaseUrl       String?
   lmstudioModel         String?
+  /// Parallel batch analyze requests when provider is lmstudio (1 = sequential).
+  lmstudioConcurrency   Int?
   /// OpenAI-compatible base URL (e.g. https://api.openai.com/v1).
   remoteApiBaseUrl String?
   remoteApiModel   String?
@@ -36,6 +38,8 @@ model LlmSettings {
   remoteApiKey     String?
   openrouterHttpReferer String?
   openrouterAppTitle    String?
+  /// Parallel batch analyze requests when provider is openrouter (1 = sequential).
+  openrouterConcurrency Int?
 
   updatedAt DateTime @updatedAt
 }
@@ -151,6 +155,31 @@ model MentorshipPod {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   members     PodMembership[]
+  coachingInsight MentorshipPodCoachingInsight?
+}
+
+/// Latest pod-level coaching report from mentorship pod page (manual LLM generate).
+model MentorshipPodCoachingInsight {
+  podId      String        @id
+  pod        MentorshipPod @relation(fields: [podId], references: [id], onDelete: Cascade)
+  reportJson Json
+  updatedAt  DateTime      @updatedAt
+}
+
+/// Latest fleet-wide mentorship cross-pod analysis from /mentorship (manual LLM generate).
+model MentorshipCrossPodAnalysis {
+  id         String   @id @default("latest")
+  reportJson Json
+  updatedAt  DateTime @updatedAt
+}
+
+/// Manual weekly Slack digest runs from /special-projects/weekly-slack-summary.
+model WeeklySlackSummaryRun {
+  id         String   @id @default(cuid())
+  reportJson Json
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model PodMembership {
@@ -165,14 +194,25 @@ model PodMembership {
   @@index([podId])
 }
 
+/// Issue tracker runs from /special-projects/openclaw/issue-tracker (Slack → LLM).
+model OpenclawIssueTrackerRun {
+  id         String   @id @default(cuid())
+  reportJson Json
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
 /// Saved world reference text for OpenClaw special-project audits (LLM vs workflow steps).
 model OpenclawWorld {
   id        String   @id @default(cuid())
   /// Short label shown in selectors (e.g. persona / target name).
   name      String
-  /// Full world spec text passed to the audit model.
-  body      String
-  createdAt DateTime @default(now())
+  /// Full world spec text passed to the audit model (pretty-printed JSON when bodyFormat is json).
+  body       String
+  /// "text" (default) or "json" — how body is interpreted in the UI and when formatting for LLM prompts.
+  bodyFormat String   @default("text")
+  createdAt  DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([updatedAt])

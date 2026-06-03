@@ -12,7 +12,7 @@ import {
   WRITER_PRECHECK_MAX_RUBRIC_CHARS,
 } from "@/lib/openclaw-writer-precheck-csv";
 import type { WriterPrecheckPriorAudit } from "@/lib/openclaw-writer-precheck-prior-audit";
-import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths";
+import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths-constants";
 
 /**
  * Writer draft pre-check UI: pick guideline and world/persona source, upload CSV, stream NDJSON

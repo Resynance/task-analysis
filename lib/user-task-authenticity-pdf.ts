@@ -1,4 +1,4 @@
-import type { UserTaskAuthenticityTaskResult } from "@/lib/user-task-authenticity-analysis";
+import type { UserTaskAuthenticityTaskResult } from "@/lib/user-task-authenticity-types";
 
 type Risk = "low" | "medium" | "high";
 type AhtFeasibility = "yes" | "borderline" | "no" | "unknown";
@@ -31,6 +31,39 @@ function scoreText(n: number | null | undefined): string {
   return n == null ? "-" : `${Math.round(n)}`;
 }
 
+function formatDate(iso: string | null): string {
+  if (!iso) return "—";
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return iso;
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(parsed));
+}
+
+export function authenticityTaskCreatedAtMs(
+  task: UserTaskAuthenticityTaskResult,
+): number {
+  if (task.createdAtIso) {
+    const parsed = Date.parse(task.createdAtIso);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return -task.sourceIndex;
+}
+
+export function sortAuthenticityTasksNewestFirst(
+  tasks: UserTaskAuthenticityTaskResult[],
+): UserTaskAuthenticityTaskResult[] {
+  return [...tasks].sort(
+    (a, b) =>
+      authenticityTaskCreatedAtMs(b) - authenticityTaskCreatedAtMs(a) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 function ahtText(task: UserTaskAuthenticityTaskResult): string | null {
   if (!task.aht) return null;
   return task.aht.seconds == null
@@ -48,6 +81,46 @@ function riskFromScore(score: number): Risk {
   if (score >= 70) return "high";
   if (score >= 40) return "medium";
   return "low";
+}
+
+function taskAiScore(task: UserTaskAuthenticityTaskResult): number {
+  const aiSignals = task.signals.filter((signal) => signal.kind === "ai_generated");
+  return task.llm?.ai_generated ?? aiSignals[0]?.score ?? 0;
+}
+
+function countTasksByRating(tasks: UserTaskAuthenticityTaskResult[]): Record<Risk, number> {
+  const counts: Record<Risk, number> = { low: 0, medium: 0, high: 0 };
+  for (const task of tasks) {
+    counts[riskFromScore(taskAiScore(task))] += 1;
+  }
+  return counts;
+}
+
+function buildRatingSummaryHtml(input: UserTaskAuthenticityPdfInput): string {
+  const counts = countTasksByRating(input.tasks);
+  const total = input.tasks.length;
+  const threshold = input.summary.highProbabilityScore;
+
+  const cards = (["high", "medium", "low"] as const)
+    .map((risk) => {
+      const label =
+        risk === "high"
+          ? `High (≥${threshold})`
+          : risk === "medium"
+            ? "Medium (40–69)"
+            : "Low (<40)";
+      return `<div class="rating-card ${riskClass(risk)}">
+        <span class="rating-label">${escapeHtml(label)}</span>
+        <span class="rating-count">${counts[risk]}</span>
+      </div>`;
+    })
+    .join("");
+
+  return `<section class="rating-summary-section">
+    <h2>Rating summary</h2>
+    <p class="meta">${total} task${total === 1 ? "" : "s"} reviewed · AI-generated score bands: low &lt;40, medium 40–69, high ≥${threshold}</p>
+    <div class="rating-summary">${cards}</div>
+  </section>`;
 }
 
 function modelLabel(index: number): string {
@@ -82,7 +155,7 @@ function listHtml(items: string[]): string {
 
 function buildTaskHtml(task: UserTaskAuthenticityTaskResult): string {
   const aiSignals = task.signals.filter((signal) => signal.kind === "ai_generated");
-  const aiScore = task.llm?.ai_generated ?? aiSignals[0]?.score ?? 0;
+  const aiScore = taskAiScore(task);
   const signalItems = aiSignals
     .map((signal) => {
       const evidence = listHtml(signal.evidence);
@@ -151,6 +224,11 @@ function buildTaskHtml(task: UserTaskAuthenticityTaskResult): string {
       <span>AI score ${scoreText(aiScore)}</span>
       ${aht ? `<span>AHT ${escapeHtml(aht)}</span>` : ""}
     </div>
+    <table class="meta-table">
+      <tr><th>Project</th><td>${escapeHtml(task.project ?? "—")}</td></tr>
+      <tr><th>Environment</th><td>${escapeHtml(task.environment ?? "—")}</td></tr>
+      <tr><th>Created</th><td>${escapeHtml(formatDate(task.createdAtIso))}</td></tr>
+    </table>
     ${llmScores}
     <h3>Full prompt</h3>
     <pre class="prompt">${escapeHtml(task.text)}</pre>
@@ -175,11 +253,6 @@ export function buildUserTaskAuthenticityReportHtml(
         timeStyle: "short",
       });
 
-  const summary = input.summary.llmSummary;
-  const recommendations =
-    summary && summary.recommendations.length > 0
-      ? listHtml(summary.recommendations)
-      : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -196,12 +269,16 @@ export function buildUserTaskAuthenticityReportHtml(
   ul { margin: 4pt 0 8pt 16pt; padding: 0; }
   code { background: #f4f4f5; border-radius: 3px; font-size: 9pt; padding: 1px 4px; }
   .meta { color: #52525b; font-size: 9.5pt; margin-bottom: 14pt; }
-  .summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8pt; margin: 10pt 0 12pt; }
-  .metric { border: 1px solid #e4e4e7; border-radius: 6px; padding: 8pt; }
-  .metric strong { display: block; font-size: 16pt; }
-  .metric span { color: #71717a; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.04em; }
+  .rating-summary-section { margin-bottom: 16pt; }
+  .rating-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; margin: 10pt 0 12pt; }
+  .rating-card { align-items: center; border: 1px solid #e4e4e7; border-radius: 7px; display: flex; flex-direction: column; gap: 4pt; padding: 10pt 8pt; text-align: center; }
+  .rating-label { font-size: 8.5pt; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
+  .rating-count { font-size: 20pt; font-weight: 700; line-height: 1; }
   .task { border: 1px solid #e4e4e7; border-radius: 7px; margin: 0 0 14pt; padding: 10pt 12pt; page-break-inside: avoid; }
   .task-head { align-items: center; display: flex; flex-wrap: wrap; gap: 6pt; margin-bottom: 8pt; }
+  .meta-table { border-collapse: collapse; font-size: 9.5pt; margin: 0 0 8pt; width: 100%; }
+  .meta-table th { color: #71717a; font-weight: 600; padding: 3pt 8pt 3pt 0; text-align: left; vertical-align: top; width: 22%; }
+  .meta-table td { padding: 3pt 0; vertical-align: top; }
   .pill { border-radius: 999px; border: 1px solid currentColor; font-size: 8pt; padding: 2px 7px; text-transform: uppercase; }
   .risk-high { color: #be123c; }
   .risk-medium { color: #b45309; }
@@ -221,25 +298,9 @@ export function buildUserTaskAuthenticityReportHtml(
 <body>
   <h1>User task authenticity report</h1>
   <p class="meta">Generated: ${escapeHtml(generatedText)}</p>
-  <h2>Summary</h2>
-  <div class="summary-grid">
-    <div class="metric"><span>High-probability AI generation</span><strong>${scoreText(
-      input.summary.aiGeneratedHighProbabilityCount,
-    )}</strong></div>
-    <div class="metric"><span>JSON tasks</span><strong>${scoreText(
-      input.summary.total,
-    )}</strong></div>
-  </div>
-  <p class="meta">High probability means the AI-generated score is ${input.summary.highProbabilityScore} or higher.</p>
-  ${
-    summary
-      ? `<p><strong>AI generation risk:</strong> ${escapeHtml(summary.overall_risk)}</p><p>${escapeHtml(
-          summary.rationale,
-        )}</p>${recommendations}`
-      : "<p>No LLM summary was included for this export.</p>"
-  }
-  <h2>Task Details</h2>
-  ${input.tasks.map(buildTaskHtml).join("\n")}
+  ${buildRatingSummaryHtml(input)}
+  <h2>Task Results</h2>
+  ${sortAuthenticityTasksNewestFirst(input.tasks).map(buildTaskHtml).join("\n")}
   <p class="hint">Use your browser's print dialog and choose <strong>Save as PDF</strong> to download a PDF file.</p>
 </body>
 </html>`;

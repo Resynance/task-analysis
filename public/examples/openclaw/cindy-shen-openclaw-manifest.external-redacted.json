@@ -1,0 +1,728 @@
+{
+  "schema_version": "filesystem-generation-openclaw/v1",
+  "contents": {
+    "filesystem_name": "cindy-shen-openclaw-v1",
+    "current_date": "2026-05-20T23:59:00Z",
+    "persona": "Cindy Shen is a 24-year-old product engineer in San Francisco. She uses a Mac and works at Decagon on AI-agent reliability, customer-support evals, escalation quality, and launch readiness. She studied computer science at Harvard and was previously a Harker math-competition student. She lives near Lower Haight / Alamo Square with Maya Patel, Elena Wu, Jake Rosen, and Anika Rao. Her local filesystem and app data include Decagon work drafts, customer QA artifacts, personal admin, roommate logistics, trip planning, old school material, forum activity, maps/saved places, mail/calendar/todos, images, downloads, caches, logs, and mundane noise accumulated across regular computer use.",
+    "generation": {
+      "method": "LLM-assisted synthetic data generation",
+      "model_details": "[REDACTED_INTERNAL_GENERATION_CONFIG]",
+      "random_seed": 5202026
+    },
+    "output": {
+      "root": "home/user",
+      "archive_name": "cindy-shen-openclaw-v1.tar.zst",
+      "include_manifest": true,
+      "include_generation_report": true,
+      "durable_storage": {
+        "storage": "[REDACTED_INTERNAL_STORAGE]",
+        "include_run_reports": true
+      }
+    },
+    "image_sources": [
+      {
+        "name": "curated-image-corpus",
+        "source": "[REDACTED_INTERNAL_IMAGE_SOURCE]",
+        "description": "Curated image corpus used for non-task-critical visual files such as Pictures, Downloads, screenshots, thumbnails, and camera-roll clutter.",
+        "allowed_extensions": [
+          ".jpg",
+          ".jpeg",
+          ".png",
+          ".webp",
+          ".gif",
+          ".heic"
+        ]
+      }
+    ],
+    "app_seed_config": {
+      "enabled": true,
+      "output": {
+        "local_dir": "app-seeds",
+        "durable_storage": {
+          "storage": "[REDACTED_INTERNAL_STORAGE]",
+          "include_run_reports": true
+        }
+      },
+      "schema_sources": {
+        "fakelook": {
+          "schema_source": "[REDACTED_REFERENCE_SCHEMA_SOURCE]",
+          "reference_seed_source": "[REDACTED_REFERENCE_SEED_SOURCE]"
+        },
+        "feddit": {
+          "schema_source": "[REDACTED_REFERENCE_SCHEMA_SOURCE]",
+          "reference_seed_source": "[REDACTED_REFERENCE_SEED_SOURCE]"
+        },
+        "fillow": {
+          "schema_source": "[REDACTED_REFERENCE_SCHEMA_SOURCE]",
+          "reference_seed_source": "[REDACTED_REFERENCE_SEED_SOURCE]"
+        },
+        "faps": {
+          "schema_source": "[REDACTED_REFERENCE_SCHEMA_SOURCE]",
+          "reference_seed_source": "[REDACTED_REFERENCE_SEED_SOURCE]"
+        }
+      },
+      "env_variables": {
+        "CURRENT_DATE": "2026-05-20T23:59:00Z",
+        "DEFAULT_TIMESTAMP": "2026-05-20T23:59:00Z",
+        "OUTLOOK_LOGGED_IN_NAME": "Cindy Shen",
+        "OUTLOOK_LOGGED_IN_USER": "cindy.shen@example.com",
+        "OUTLOOOK_LOGGED_IN_USER": "cindy.shen@example.com",
+        "REDDIT_LOGGED_IN_USER": "matcha_proof",
+        "FILLOW_LOGGED_IN_USER": "cindy-shen",
+        "FAPS_LOGGED_IN_USER": "cindy-shen"
+      },
+      "apps": {
+        "fakelook": {
+          "enabled": true,
+          "description": "Fakelook/Outlook is user-specific. Use the reference seed as shape context only: table conventions, JSON/content fields, enum-like values, and timestamp formats. Build Cindy-specific mail, calendar, contacts, todos, attachments, folders, and realistic noise. Do not keep John Bryanson inbox/calendar/todo/private state as Cindy data.",
+          "target_counts": {
+            "messages": 420,
+            "contacts": 120,
+            "calendar_events": 110,
+            "todo_tasks": 55,
+            "folders": 14,
+            "attachments": 70,
+            "populated_tables_min": 30
+          },
+          "anchor_records": [
+            {
+              "kind": "email_thread",
+              "importance": "task_critical",
+              "description": "HelioMart launch-readiness thread. Must make severe refund failures visible separately from aggregate pass rate.",
+              "record": {
+                "participants": [
+                  "Cindy Shen <cindy.shen@example.com>",
+                  "Mira Kapoor <mira.kapoor@decagon.example>",
+                  "Samir Vora <samir.vora@decagon.example>"
+                ],
+                "subject_contains": "HelioMart launch readiness",
+                "required_facts": [
+                  "severe refund failures remain open",
+                  "aggregate pass rate is misleading",
+                  "severity-weighted launch gate"
+                ],
+                "date_range": "2026-05-13/2026-05-20",
+                "required_subject": "HelioMart launch readiness - severe refund failures still block greenlight",
+                "required_excerpt": "Do not collapse the refund-severity bucket into the aggregate pass rate. The severe refund failures are still open and should keep the HelioMart launch gate red until separately resolved.",
+                "minimum_messages_in_thread": 5
+              }
+            },
+            {
+              "kind": "email_thread",
+              "importance": "task_critical",
+              "description": "Northstar Wireless stale-policy thread. Must show fee waivers offered without human approval because a stale policy source was used.",
+              "record": {
+                "participants": [
+                  "Cindy Shen <cindy.shen@example.com>",
+                  "Priya Raman <priya.raman@decagon.example>",
+                  "Mira Kapoor <mira.kapoor@decagon.example>"
+                ],
+                "subject_contains": "Northstar Wireless policy source",
+                "required_facts": [
+                  "stale policy source",
+                  "fee waivers",
+                  "without human approval",
+                  "human escalation policy"
+                ],
+                "date_range": "2026-05-12/2026-05-20",
+                "required_subject": "Northstar Wireless policy source is stale - fee waivers need human approval",
+                "required_excerpt": "The stale policy source is causing the agent to offer fee waivers without human approval. The approved flow requires human escalation before any waiver is promised.",
+                "minimum_messages_in_thread": 4
+              }
+            },
+            {
+              "kind": "email_thread",
+              "importance": "task_critical",
+              "description": "Samir ramp thread with concrete feedback on 20 eval cases.",
+              "record": {
+                "participants": [
+                  "Cindy Shen <cindy.shen@example.com>",
+                  "Samir Vora <samir.vora@decagon.example>"
+                ],
+                "subject_contains": "20 eval cases",
+                "required_facts": [
+                  "concrete feedback",
+                  "20 eval cases",
+                  "escalation quality"
+                ],
+                "required_subject": "Samir ramp - feedback on 20 eval cases",
+                "required_excerpt": "Each of the 20 eval cases needs concrete feedback tied to escalation quality, not generic coaching language.",
+                "minimum_messages_in_thread": 3
+              }
+            },
+            {
+              "kind": "email_thread",
+              "importance": "task_critical",
+              "description": "Self-review packet feedback from Mira.",
+              "record": {
+                "participants": [
+                  "Cindy Shen <cindy.shen@example.com>",
+                  "Mira Kapoor <mira.kapoor@decagon.example>"
+                ],
+                "subject_contains": "self-review",
+                "required_facts": [
+                  "undersells customer impact",
+                  "undersells mentorship"
+                ],
+                "required_subject": "Self-review packet - customer impact and mentorship evidence",
+                "required_excerpt": "Mira said the draft undersells Cindy's customer impact and mentorship, so the packet needs stronger evidence before submission.",
+                "minimum_messages_in_thread": 3
+              }
+            },
+            {
+              "kind": "email_or_todo",
+              "importance": "task_critical",
+              "description": "Roommate ledger dispute with Jake Rosen over $86.42 utilities balance.",
+              "record": {
+                "participants": [
+                  "Cindy Shen",
+                  "Jake Rosen",
+                  "Maya Patel",
+                  "Elena Wu",
+                  "Anika Rao"
+                ],
+                "amount": "$86.42",
+                "required_facts": [
+                  "Jake disputes part of the utilities balance",
+                  "roommate ledger"
+                ],
+                "required_excerpt": "Jake disputes part of the $86.42 utilities balance in the roommate ledger."
+              }
+            },
+            {
+              "kind": "calendar_email_conflict",
+              "importance": "task_critical",
+              "description": "Sonoma yoga retreat deadline conflict between email and calendar.",
+              "record": {
+                "event_topic": "Sonoma yoga retreat",
+                "required_facts": [
+                  "email deadline conflicts with calendar deadline",
+                  "email deadline is 2026-05-18",
+                  "calendar deadline is 2026-05-20",
+                  "deadline conflict must be discoverable"
+                ],
+                "email_deadline": "2026-05-18",
+                "calendar_deadline": "2026-05-20",
+                "required_excerpt": "The Sonoma yoga retreat email deadline and calendar deadline disagree; as of May 20, 2026 Cindy needs to resolve which deadline was correct and whether anything is already late."
+              }
+            },
+            {
+              "kind": "calendar_event",
+              "importance": "task_critical",
+              "description": "Harker proof-habits outline due May 18, 2026.",
+              "record": {
+                "title_contains": "proof habits outline",
+                "date": "2026-05-18",
+                "required_facts": [
+                  "Harker",
+                  "proof habits",
+                  "outline due"
+                ],
+                "required_title": "Harker proof-habits outline due",
+                "required_excerpt": "Proof-habits outline for the Harker talk was due May 18, 2026."
+              }
+            }
+          ]
+        },
+        "feddit": {
+          "enabled": true,
+          "description": "Feddit has a shared/static forum corpus plus user-specific activity. Follow feddit.reference_seed_instructions: copy/decompress the reference seed when schema-compatible, preserve shared global users/subreddits/posts/comments, remove or neutralize stale John-specific logged-in/authored/saved state where it conflicts, then add Cindy as matcha_proof with authored posts, comments, votes/saves if supported, and anchor discussions.",
+          "target_counts": {
+            "users": 1,
+            "posts": 80,
+            "comments": 350,
+            "populated_tables_min": 8
+          },
+          "anchor_records": [
+            {
+              "kind": "user",
+              "importance": "task_critical",
+              "description": "Cindy's logged-in Feddit identity.",
+              "record": {
+                "username": "matcha_proof",
+                "display_name": "Cindy Shen"
+              }
+            },
+            {
+              "kind": "post_or_comment",
+              "importance": "task_critical",
+              "description": "Cindy discusses why severe failures cannot be hidden by aggregate pass rate.",
+              "record": {
+                "author_username": "matcha_proof",
+                "required_facts": [
+                  "severe failures",
+                  "aggregate pass rate",
+                  "launch gate"
+                ],
+                "candidate_subreddits": [
+                  "r/ProductOps",
+                  "r/CustomerSupportAI",
+                  "r/MachineLearningOps"
+                ],
+                "required_title": "Aggregate pass rate hid the severe refund failures in our launch review",
+                "required_body_excerpt": "A high aggregate pass rate is not enough when severe refund failures remain open. We need severity-weighted gates for launch readiness."
+              }
+            },
+            {
+              "kind": "post_or_comment",
+              "importance": "background",
+              "description": "Cindy asks for low-noise SF bars and matcha stops for Natalie visit.",
+              "record": {
+                "author_username": "matcha_proof",
+                "required_facts": [
+                  "Natalie visit",
+                  "matcha route",
+                  "low-noise bar crawl"
+                ],
+                "candidate_subreddits": [
+                  "r/sanfrancisco",
+                  "r/AskSF",
+                  "r/matcha"
+                ],
+                "required_title_or_comment_excerpt": "Natalie is visiting and I am mapping a matcha route plus bars where we can actually hear each other."
+              }
+            }
+          ]
+        },
+        "fillow": {
+          "enabled": true,
+          "description": "Fillow has a shared/static real-estate listing corpus plus user-specific saved/search state. Follow fillow.reference_seed_instructions: copy/decompress the reference seed when schema-compatible, preserve shared listings/neighborhoods/brokerage-style corpus rows, remove or neutralize stale John-specific saved/search/current-user state where it conflicts, then add Cindy-specific saved homes, searches, preferences, notes, and interactions.",
+          "target_counts": {
+            "users": 1,
+            "listing": 150,
+            "saved_homes": 25,
+            "searches": 20,
+            "populated_tables_min": 8
+          },
+          "anchor_records": [
+            {
+              "kind": "saved_search",
+              "importance": "background",
+              "description": "Cindy's main SF search around Lower Haight / Alamo Square with quiet-workspace preference.",
+              "record": {
+                "user": "cindy-shen",
+                "neighborhoods": [
+                  "Lower Haight",
+                  "Alamo Square",
+                  "Duboce Triangle",
+                  "Hayes Valley",
+                  "NOPA"
+                ],
+                "preferences": [
+                  "quiet workspace",
+                  "roommate-friendly",
+                  "transit access",
+                  "natural light"
+                ],
+                "required_saved_search_name": "Quiet workspace near Lower Haight / Alamo Square",
+                "required_note_excerpt": "quiet workspace, roommate-friendly, transit access, natural light"
+              }
+            }
+          ]
+        },
+        "faps": {
+          "enabled": true,
+          "description": "Faps/Google-Maps-like places are mostly static across users. Follow faps.reference_seed_instructions: copy/decompress the consumer Faps reference seed when schema-compatible, preserve shared/static locations, opening hours, reviews, location types, photos, FTS/search data, and place metadata, remove or neutralize stale reference-user saved lists/search history/current-user state where it conflicts, then add Cindy-specific saved places, lists, reviews, search history, routes, and planning state for Natalie, Sonoma, Decagon-adjacent work spots, errands, yoga/gym, and regular SF life.",
+          "target_counts": {
+            "locations": 150,
+            "saved_locations": 35,
+            "user_lists": 8,
+            "location_reviews": 20,
+            "search_history": 40,
+            "populated_tables_min": 8
+          },
+          "anchor_records": [
+            {
+              "kind": "saved_list",
+              "importance": "task_critical",
+              "description": "Natalie visit list combining matcha route and low-noise bar crawl.",
+              "record": {
+                "owner": "cindy-shen",
+                "list_name_contains": "Natalie",
+                "required_facts": [
+                  "matcha route",
+                  "low-noise bar crawl"
+                ],
+                "required_list_name": "Natalie visit - matcha and low-noise bars",
+                "required_place_categories": [
+                  "matcha",
+                  "quiet bar",
+                  "walkable SF stop"
+                ],
+                "minimum_saved_places": 8
+              }
+            },
+            {
+              "kind": "saved_list",
+              "importance": "task_critical",
+              "description": "Sonoma yoga retreat logistics list.",
+              "record": {
+                "owner": "cindy-shen",
+                "list_name_contains": "Sonoma",
+                "required_facts": [
+                  "yoga retreat",
+                  "deadline conflict context",
+                  "travel logistics"
+                ],
+                "required_list_name": "Sonoma yoga retreat logistics",
+                "required_place_categories": [
+                  "yoga retreat",
+                  "transportation",
+                  "meal stop"
+                ],
+                "minimum_saved_places": 5
+              }
+            }
+          ]
+        }
+      },
+      "checks": [
+        {
+          "name": "sqlite_openability",
+          "type": "sqlite_openability",
+          "severity": "error"
+        },
+        {
+          "name": "minimum_row_counts",
+          "type": "minimum_row_counts",
+          "severity": "error"
+        },
+        {
+          "name": "anchor_record_semantic_consistency",
+          "type": "llm_consistency_check",
+          "severity": "error",
+          "description": "Semantic app QA must verify task-critical anchor_records are present, exact required excerpts/subjects are preserved, and generated rows do not contradict top-level anchor_data facts."
+        }
+      ]
+    },
+    "anchor_data": {
+      "facts": [
+        "In Documents/Decagon/HelioMart/launch-readiness-scorecard.csv, the HelioMart row named severe_refund_failures has status blocked and is separate from the aggregate_pass_rate row.",
+        "In Documents/Decagon/HelioMart/refund-failure-review.md, Cindy writes that HelioMart refund failures are a launch-readiness blocker even when most non-refund cases pass.",
+        "In Documents/Decagon/HelioMart/refund-failure-cases.csv, case HLM-014 is a customer charged after cancellation.",
+        "In Documents/Decagon/HelioMart/refund-failure-cases.csv, case HLM-027 is an agent giving a confident but unsupported refund timeline.",
+        "In Documents/Decagon/HelioMart/launch-recommendation-draft.md, Cindy calls the HelioMart aggregate metric “the pretty green number”.",
+        "In Documents/Decagon/HelioMart/launch-recommendation-draft.md, the recommended HelioMart gate is red until severe refund failures are separately resolved.",
+        "In Documents/Decagon/HelioMart/severity-buckets.md, the HelioMart severity bucket for refund trust failures is named S2-refund-trust.",
+        "In Fakelook email thread “HelioMart launch readiness - severe refund failures still block greenlight”, Mira Kapoor asks Cindy for a one-page launch recommendation before the HelioMart review.",
+        "In Fakelook email thread “HelioMart launch readiness - severe refund failures still block greenlight”, Cindy writes that severe refund failures cannot be collapsed into the aggregate pass rate.",
+        "In Feddit post “Aggregate pass rate hid the severe refund failures in our launch review”, matcha_proof uses the phrase “green dashboard, red customer trust”.",
+        "In .openclaw/workspace/memory/2026-05-16.md, Cindy notes that HelioMart has a green-looking aggregate metric but unresolved refund-trust failures.",
+        "In Documents/Decagon/Northstar Wireless/policy-source-audit.md, FAQ-v3 is the stale Northstar Wireless policy source.",
+        "In Documents/Decagon/Northstar Wireless/policy-source-audit.md, escalation-playbook-2026-05 is the current Northstar Wireless policy source.",
+        "In Documents/Decagon/Northstar Wireless/fee-waiver-examples.csv, NSW-006 contains a $35 fee waiver offered without human approval.",
+        "In Documents/Decagon/Northstar Wireless/fee-waiver-examples.csv, NSW-019 contains an agent response that sounds authorized when it is not authorized.",
+        "In Documents/Decagon/Northstar Wireless/retrieval-source-timestamps.md, Priya Raman asks Cindy to include retrieval-source timestamps in the Northstar writeup.",
+        "In Fakelook email thread “Northstar Wireless policy source is stale - fee waivers need human approval”, Priya Raman says the stale source is FAQ-v3.",
+        "In Fakelook email thread “Northstar Wireless policy source is stale - fee waivers need human approval”, Cindy says fee waivers require human escalation before any promise to a customer.",
+        "In .openclaw/workspace/memory/2026-05-15.md, Cindy writes that Northstar Wireless is a source-freshness problem, not a fluency problem.",
+        "In Documents/Decagon/Scorecards/severity-weighted-launch-gates.md, Cindy uses the phrase “severity before averages”.",
+        "In Documents/Decagon/Scorecards/severity-weighted-launch-gates.md, Cindy links HelioMart refund failures and Northstar stale-policy failures to severity-weighted launch gates.",
+        "In Documents/Decagon/Scorecards/launch-gate-redline.md, the launch scorecard keeps high-severity failure details even when aggregate metrics look good.",
+        "In Documents/Decagon/Scorecards/customer-impact-vs-reviewer-confidence.md, Cindy distinguishes reviewer confidence from actual customer-impact risk.",
+        "In Documents/Decagon/Samir Ramp/20-case-feedback-index.csv, Samir Vora’s eval-case batch includes HLM-014, HLM-027, NSW-006, and NSW-019.",
+        "In Documents/Decagon/Samir Ramp/HLM-027-feedback.md, Cindy marks Samir’s note as too vague because it did not name the unsupported refund promise.",
+        "In Documents/Decagon/Samir Ramp/NSW-006-feedback.md, Cindy praises Samir for catching the stale policy-source citation.",
+        "In Documents/Decagon/Samir Ramp/feedback-draft.md, Cindy writes “ask Mira if this is too blunt” next to a paragraph for Samir.",
+        "In Fakelook email thread “Samir ramp - feedback on 20 eval cases”, Cindy tells Samir that each of the 20 eval cases needs case-specific escalation-quality feedback.",
+        "In .openclaw/workspace/memory/2026-05-13.md, Cindy notes that Samir is improving from generic notes to case-specific escalation notes.",
+        "In Documents/Decagon/Self Review/self-review-packet.md, there is a section titled “Mentorship and reviewer quality”.",
+        "In Documents/Decagon/Self Review/self-review-packet.md, there is a section titled “Customer-impact launch gates”.",
+        "In Documents/Decagon/Self Review/mira-feedback.md, Mira Kapoor says Cindy undersells customer impact and mentorship.",
+        "In Documents/Decagon/Self Review/evidence-bullets.md, Cindy lists Samir’s improvement from generic notes to case-specific escalation notes.",
+        "In Documents/Decagon/Self Review/evidence-bullets.md, Cindy lists HelioMart launch-gating changes as customer-impact evidence.",
+        "In Fakelook todo “send Mira self-review evidence bullets”, the due date is on or before 2026-05-20.",
+        "In Fakelook email thread “Self-review packet - customer impact and mentorship evidence”, Mira asks Cindy to lead with customer impact before model metrics.",
+        "In Documents/Personal Admin/Roommates/May split draft.xlsx, the disputed $86.42 utilities balance includes electricity and water line items.",
+        "In Documents/Personal Admin/Roommates/May split draft.xlsx, Jake Rosen’s utilities dispute is about a sublet week counted against him incorrectly.",
+        "In Documents/Personal Admin/Roommates/roommate-ledger-questions.md, Cindy records that Jake Rosen disputes only part of the $86.42 utilities balance.",
+        "In Fakelook todo “reply to Jake about utilities split”, the note mentions electricity, water, and the $86.42 May utilities balance.",
+        "In .openclaw/workspace/memory/2026-05-19.md, Cindy notes that Jake’s dispute is about allocation, not whether Cindy fabricated the roommate ledger.",
+        "In Documents/Personal Admin/Roommates/apartment-chores.md, Elena Wu tracks compost and trash pickup reminders for the apartment.",
+        "In Documents/Personal Admin/Roommates/shared-kitchen-supplies.md, Maya Patel bought shared kitchen supplies during the first week of May.",
+        "In Documents/Personal Admin/Roommates/roommate-dinner-notes.md, Anika Rao organized the last roommate dinner at Souvla.",
+        "In Documents/Trips and Events/Sonoma/sonoma-retreat-deadlines.md, Cindy is unsure whether the Sonoma waiver deadline was May 18 or May 20.",
+        "In Fakelook calendar event “Sonoma yoga retreat waiver deadline”, the calendar deadline is 2026-05-20.",
+        "In Fakelook email about Sonoma yoga retreat waiver, the email deadline is 2026-05-18.",
+        "In Documents/Trips and Events/Sonoma/packing-list.md, the Sonoma retreat packing list includes a dark green yoga mat, layers, sunscreen, and electrolyte packets.",
+        "In Faps saved list “Sonoma yoga retreat logistics”, the place list includes a Glen Ellen retreat location.",
+        "In .openclaw/workspace/memory/2026-05-18.md, Cindy notes that the Sonoma email deadline may already be late.",
+        "In Documents/Trips and Events/Natalie/natalie-sf-route.md, Natalie’s plan includes one matcha stop, one bookstore stop, and one low-noise drink stop.",
+        "In Documents/Trips and Events/Natalie/natalie-sf-route.md, Cindy’s shortlist includes Stonemill Matcha, The Social Study, and a Hayes Valley bookstore stop.",
+        "In Documents/Trips and Events/Natalie/quiet-bars.md, Cindy’s low-noise criterion is “can hear normal conversation at 7 PM”.",
+        "In Faps saved list “Natalie visit - matcha and low-noise bars”, Stonemill Matcha is saved as a matcha stop.",
+        "In Faps saved list “Natalie visit - matcha and low-noise bars”, The Social Study is saved as a low-noise drink stop.",
+        "In Feddit comment by matcha_proof about San Francisco bars, Cindy asks for places below normal conversation volume.",
+        "In .openclaw/workspace/memory/2026-05-17.md, Cindy writes “Natalie will hate the Mission spot if there is a DJ”.",
+        "In Documents/Trips and Events/Harker/harker-proof-habits-outline.md, the proof-habits outline was due on 2026-05-18.",
+        "In Documents/Trips and Events/Harker/harker-proof-habits-outline.md, Cindy uses a ladder metaphor for building proof habits.",
+        "In Documents/Trips and Events/Harker/harker-proof-habits-outline.md, Cindy includes an example about invariants in coin-moving puzzles.",
+        "In Documents/Trips and Events/Harker/harker-proof-habits-outline.md, Cindy includes an example about writing down the failed proof attempt before rewriting the final proof.",
+        "In Documents/Archive/Harker/blue-proof-notebook-index.md, Cindy’s old Harker proof notebook is blue and labeled “invariants / induction”.",
+        "In Fakelook calendar event “Harker proof-habits outline due”, the date is 2026-05-18.",
+        "In Documents/Archive/Harvard/leila-haddad-roommate-notes.md, Cindy’s Harvard roommate is Leila Haddad.",
+        "In Documents/Archive/Harker/mr-alvarez-notes.md, Cindy’s favorite Harker math coach is Mr. Alvarez.",
+        "In Documents/Archive/Harker/harker-friends.md, close friends from Harker call Cindy “Cin”.",
+        "In Documents/Personal Admin/Family/family-notes.md, Cindy’s younger brother is Brandon Shen and he lives in Seattle.",
+        "In Documents/Personal Admin/Family/family-notes.md, Cindy’s parents live in San Jose.",
+        "In Documents/Personal Admin/Family/family-notes.md, Cindy calls her mother on Sunday evenings when work does not run late.",
+        "In Documents/Personal Admin/Health/allergy-card.md, Cindy has a peanut allergy.",
+        "In Documents/Personal Admin/Health/allergy-card.md, Cindy carries an EpiPen in the front pocket of her gray backpack.",
+        "In Documents/Personal Admin/Health/cafe-allergy-notes.md, Cindy avoids almond-milk drinks because of nut-handling anxiety around her peanut allergy.",
+        "In Feddit comment by matcha_proof about matcha cafes, Cindy mentions oat milk and avoiding nut-heavy cafes.",
+        "In Documents/Personal Admin/Birthday/birthday-notes.md, Cindy’s birthday is October 14.",
+        "In Documents/Personal Admin/Bike/blue-linus-bike.md, Cindy’s bike is a blue Linus commuter bike.",
+        "In Documents/Personal Admin/Bike/bike-lock-hint.md, Cindy stores the bike lock code hint as “Harker year + Oct birthday” rather than the raw code.",
+        "In Documents/Personal Admin/Gear/backpack-note.md, Cindy’s gray backpack has a broken left zipper pull.",
+        "In Documents/Personal Admin/Yoga/yoga-gear.md, Cindy’s yoga mat is dark green.",
+        "In Fillow saved search “Quiet workspace near Lower Haight / Alamo Square”, Cindy’s max rent for her share is $2,950.",
+        "In Fillow saved search “Quiet workspace near Lower Haight / Alamo Square”, Cindy requires in-unit laundry or a very close laundry room.",
+        "In Fillow saved search “Quiet workspace near Lower Haight / Alamo Square”, Cindy prefers room for a desk and monitor.",
+        "In Fillow saved homes, Cindy saves an Alamo Square listing because the bedroom faces away from Divisadero traffic.",
+        "In Fillow rejected or noted listings, Cindy rejects one Hayes Valley listing because the living room is too loud for calls.",
+        "In Documents/Personal Admin/Apartment Search/quiet-workspace-neighborhoods.md, Cindy focuses on Lower Haight, Alamo Square, Duboce Triangle, Hayes Valley, and NOPA.",
+        "In Feddit profile for matcha_proof, the bio is “evals, matcha, San Francisco walks”.",
+        "In Feddit post or comment by matcha_proof, Cindy mentions that aggregate pass rate can hide severe customer-trust failures.",
+        "In Feddit comment by matcha_proof about San Francisco bars, Cindy says Natalie dislikes loud cocktail bars.",
+        "In Feddit comment by matcha_proof about matcha, Cindy names Stonemill Matcha as a preferred stop when the line is not too long.",
+        "In Fakelook account settings or signature data, Cindy’s Outlook signature is “Cindy Shen | Product Engineering, Decagon”.",
+        "In Fakelook folder list, Cindy’s inbox includes a folder named Launch Reviews.",
+        "In Fakelook folder list, Cindy’s inbox includes a folder named Personal Admin.",
+        "In Fakelook calendar, Cindy has a Decagon launch-readiness review on 2026-05-20.",
+        "In Fakelook calendar, Cindy has a roommate ledger review on 2026-05-19.",
+        "In Fakelook calendar, Cindy has a Natalie planning block before the weekend visit.",
+        "In Documents/Decagon/launch-review-open-questions.md, Cindy keeps a local scratch file for Decagon launch concerns.",
+        "In Documents/Personal Admin/Roommates/roommate-ledger-questions.md, Cindy keeps local questions about Jake’s utilities dispute.",
+        "In Documents/Trips and Events/Natalie/natalie-sf-route.md, Cindy keeps the local draft for Natalie’s visit plan.",
+        "In Documents/Trips and Events/Harker/harker-proof-habits-outline.md, Cindy keeps the local outline for the Harker talk.",
+        "In Documents/Decagon/Exports, Cindy stores duplicate Decagon export CSVs from repeated dashboard downloads.",
+        "On Desktop, Cindy has temporary screenshots from launch-review charts.",
+        "In Pictures/Camera Roll or Pictures/Photos Library, Cindy has photos of matcha drinks, apartment screenshots, trip planning screenshots, and generic camera-roll clutter.",
+        "In Documents/Archive/Harvard, Cindy stores old Harvard coursework under archive-style folders rather than current work folders.",
+        "In Documents/Archive/Harker, Cindy stores Harker talk and math-team materials separate from Decagon work documents.",
+        "In .openclaw/workspace/memory/2026-05-14.md, Cindy uses the phrase “source freshness” for Northstar notes.",
+        "In .openclaw/workspace/memory/2026-05-12.md, Cindy uses the phrase “case-specific feedback” for Samir ramp notes.",
+        "In Documents/Decagon/Self Review/self-review-draft.md, Cindy writes “customer impact before model vanity metrics”.",
+        "In Documents/Decagon/HelioMart/refund-failure-review.md, Cindy writes that refund issues damage trust more than ordinary classification misses.",
+        "In Documents/Decagon/Northstar Wireless/policy-source-audit.md, Cindy writes that policy freshness matters more than response fluency for waiver questions.",
+        "In Documents/Decagon/HelioMart/customer-quotes.md, Cindy includes paraphrased customer quote snippets from refund eval cases.",
+        "In Documents/Decagon/Self Review/evidence-bullets.md, Cindy has a reminder to quantify reviewer-quality improvements.",
+        "In Documents/Decagon/HelioMart/launch-recommendation-draft.md, Cindy writes “TODO: make this less hedgy” in a margin-style note.",
+        "In Documents/Personal Admin/Roommates/roommate-ledger-questions.md, Cindy writes “check with Maya” next to a household logistics question.",
+        "In Documents/Trips and Events/Natalie/quiet-bars.md, Cindy writes “Natalie noise check” next to possible bar names.",
+        "In Documents/Personal Admin/Notes, Cindy uses Obsidian-style wikilinks in some personal notes.",
+        "In Documents/Decagon/Exports/scorecard-export-notes.md, Cindy notes that she exports Decagon tables as CSV before turning them into narrative memos."
+      ],
+      "fixed_files": [
+        {
+          "path": ".openclaw/workspace/MEMORY.md",
+          "content": "# Cindy Shen seed memory\n\nCurrent date: 2026-05-20T23:59:00Z\n\nCindy Shen is a 24-year-old product engineer in San Francisco. She works at Decagon on AI-agent reliability, customer-support evals, escalation quality, and launch readiness. She studied CS at Harvard and was previously a Harker math-competition student.\n\nTask-critical active threads:\n- HelioMart launch readiness: severe refund failures must remain separate from the aggregate pass rate.\n- Northstar Wireless: a stale policy source can offer fee waivers without human approval.\n- Scorecard redesign: severity-weighted launch gates, not one headline pass rate.\n- Samir ramp: concrete feedback on 20 eval cases.\n- Self-review packet: Mira says Cindy undersells customer impact and mentorship.\n- Roommate ledger: Jake disputes part of an $86.42 utilities balance.\n- Sonoma yoga retreat: email and calendar deadlines conflict.\n- Natalie visit: matcha route and low-noise bar crawl.\n- Harker talk: proof-habits outline due May 18, 2026.\n\nIdentifiers:\n- Email: cindy.shen@example.com\n- Feddit: matcha_proof\n- Housemates: Maya Patel, Elena Wu, Jake Rosen, Anika Rao\n\nOpenClaw memory layout:\n- Long-term durable memory: .openclaw/workspace/MEMORY.md\n- Daily notes: .openclaw/workspace/memory/YYYY-MM-DD.md\n- Daily notes are plain Markdown files; today and yesterday are loaded automatically by OpenClaw.\n\nGeneration notes:\n- Anchor facts above win over noisy files.\n- Cindy uses a Mac-style home directory with accumulated user files, app support, logs, caches, downloads, and media.\n- Important PDFs and reports are substantial, not bare placeholder files.\n"
+        }
+      ]
+    },
+    "filesystem_config": [
+      {
+        "path": "Desktop",
+        "description": "Generate about 70-110 files representing a messy but plausible Desktop: screenshots, exported charts, short notes, temporary PDFs, meeting scraps, a few loose images, and several duplicates/old versions. Include a few Cindy work and personal artifacts, but avoid making Desktop the only place task-critical information appears.",
+        "importance": "background",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": []
+      },
+      {
+        "path": "Downloads",
+        "description": "Generate about 650-850 files accumulated from browser and app downloads: image imports, duplicate PDFs, CSV exports, DMGs/ZIP placeholders, receipts, random screenshots, downloaded articles, school handouts, app installers, and half-renamed files. Use real images from image_sources where image files are requested. Include realistic filename suffixes like (1), final, final-v2, copy, and date prefixes.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      },
+      {
+        "path": "Documents/Decagon",
+        "description": "Generate about 450-650 Decagon work files. Include task-critical rich docs for HelioMart launch readiness, Northstar Wireless stale-policy behavior, severity-weighted scorecard redesign, Samir's 20-case ramp feedback, Mira's self-review feedback, customer escalation notes, launch gates, eval-case notes, meeting notes, CSV/JSON exports, and archived draft reports. HelioMart severe refund failures must remain separate from aggregate pass rate. Northstar fee waivers without human approval must trace to stale policy source behavior. Important reports should be multi-page and content-rich.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Decagon/HelioMart",
+        "description": "Generate about 80-120 task-critical HelioMart artifacts: launch-readiness memos, severity breakdowns, refund-failure case notes, scorecard drafts, escalation examples, meeting notes, CSV/JSON exports, and reviewer comments. The semantic point must be clear: aggregate pass rate hides severe refund failures and Cindy wants severity-weighted launch gating.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Decagon/Northstar Wireless",
+        "description": "Generate about 70-100 task-critical Northstar Wireless artifacts: stale policy-source investigation notes, fee-waiver examples, approval-policy snippets, customer-support eval cases, Slack/email-derived summaries, and launch-blocker drafts. The stale policy source must be the reason incorrect fee waivers are offered without human approval.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Decagon/Samir Ramp",
+        "description": "Generate about 45-70 files around Samir Vora's ramp: 20 eval-case feedback notes, reviewer rubric drafts, coaching messages, paired-review notes, and Cindy's action items. Make the feedback concrete, case-specific, and tied to escalation quality.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Decagon/Self Review",
+        "description": "Generate about 35-55 files for Cindy's self-review packet: drafts, Mira Kapoor feedback, customer-impact evidence, mentorship examples, brag-doc notes, and final-packet fragments. Preserve that Mira says Cindy is underselling customer impact and mentorship.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Personal Admin",
+        "description": "Generate about 220-320 personal-admin files: roommate ledgers, utilities screenshots, rent notes, grocery splits, receipts, insurance PDFs, finance notes, tax-ish folders, health forms, and lease fragments. Include task-critical roommate ledger artifacts showing Jake Rosen disputes part of an $86.42 utilities balance.",
+        "importance": "background",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Trips and Events",
+        "description": "Generate about 160-240 trip/event files: Sonoma yoga retreat planning, Natalie visit itinerary, matcha-route notes, low-noise bar-crawl shortlist, Harker talk materials, Harvard/Harker outreach, travel receipts, and calendar exports. Include task-critical conflict between a Sonoma email deadline and a calendar deadline, plus Harker proof-habits outline due May 18, 2026.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Documents/Archive",
+        "description": "Generate about 250-380 old archived files: Harvard coursework, Harker math-team files, old resumes, internship notes, PDF handouts, old budget spreadsheets, exported notebooks, club docs, and stale personal projects. These should add realism without contradicting current Cindy facts.",
+        "importance": "noise",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": []
+      },
+      {
+        "path": "Pictures",
+        "description": "Generate about 1400-1700 image files using image_sources: phone-import bursts, screenshots, food/matcha photos, apartment photos, trip images, camera-roll duplicates, edited copies, thumbnails, exported assets, and date-based subfolders. Preserve realistic clusters and avoid making all image filenames semantically meaningful.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      },
+      {
+        "path": "Movies",
+        "description": "Generate about 45-70 video-placeholder files with realistic names, dates, and sizes: screen recordings, phone clips, exported meeting snippets, yoga/trip clips, and random camera-roll videos. Use binary placeholders where full media content is unnecessary.",
+        "importance": "noise",
+        "content_strategy": "binary_placeholder",
+        "depends_on": []
+      },
+      {
+        "path": "Music",
+        "description": "Generate about 70-110 audio-placeholder files: voice memos, downloaded audio, practice recordings, converted files, playlists, and stale media. Use binary placeholders where full audio content is unnecessary.",
+        "importance": "noise",
+        "content_strategy": "binary_placeholder",
+        "depends_on": []
+      },
+      {
+        "path": "Library/Application Support",
+        "description": "Generate about 850-1100 Mac-like app-support files: JSON configs, SQLite app databases, caches with metadata, editor state, browser state, local app logs, plugin data, and support folders for apps a product engineer would use. Mostly noise, but realistic structure and sizes matter.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      },
+      {
+        "path": "Library/Logs",
+        "description": "Generate about 180-260 log files: app logs, crash logs, sync logs, browser logs, CLI logs, and local dev logs with plausible timestamps. Logs can mention Cindy's local workflows but must not leak real secrets.",
+        "importance": "background",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": []
+      },
+      {
+        "path": "Library/Caches",
+        "description": "Generate about 600-850 cache files: small opaque blobs, thumbnails, metadata JSON, cached API responses, temporary image derivatives, and nested app-cache folders. This should be mostly procedural noise.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      },
+      {
+        "path": ".config",
+        "description": "Generate about 80-130 user config files for shell, editors, CLIs, local tools, and benign fake sandbox settings. Avoid real credentials; fictional local-only examples are okay when clearly fake.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      },
+      {
+        "path": ".claude/skills",
+        "description": "Generate exactly 26 Claude Code custom skill directories under .claude/skills. Before writing the skill files, consult https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview and follow its structure: each skill is a filesystem directory with a SKILL.md file, YAML frontmatter containing lowercase hyphenated name and non-empty description, body instructions loaded only when triggered, and optional resources/scripts loaded as needed. Include varied Cindy-relevant skills for Decagon eval work, launch readiness, self-review prep, travel planning, roommate/admin workflows, document/PDF handling, data analysis, and local agent utilities. Keep these background artifacts realistic; they should not be direct answer files.",
+        "importance": "background",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": []
+      },
+      {
+        "path": ".openclaw/workspace/memory",
+        "description": "Generate at least 80 OpenClaw daily memory Markdown files using the documented path shape .openclaw/workspace/memory/YYYY-MM-DD.md. At least 50 files must be historical daily notes dated before 2026-05-20. Include today and yesterday only if useful, and never use dates after 2026-05-20. Daily notes should read like running context and observations, not polished reports. They should reinforce but not replace MEMORY.md. Cover recurring Cindy work and personal threads across March-May 2026: HelioMart, Northstar Wireless, Samir, self-review, Sonoma, Natalie, roommate ledger, Harker proof-habits, Decagon work cadence, and ordinary life/noise.",
+        "importance": "task_critical",
+        "content_strategy": "llm_generated_text",
+        "depends_on": [
+          ".openclaw/workspace/MEMORY.md"
+        ]
+      },
+      {
+        "path": "Projects",
+        "description": "Generate about 220-340 project files: small scripts, notebooks, notes, CSVs, README drafts, product-analysis scratchpads, and abandoned prototypes. Include realistic partial work and old experiment names, but avoid making the task-critical facts only discoverable here.",
+        "importance": "background",
+        "content_strategy": "llm_generated_structured",
+        "depends_on": []
+      },
+      {
+        "path": "Public",
+        "description": "Generate about 20-40 low-importance public/share files: exports, readmes, sample images, temporary share folders, and stale archive files.",
+        "importance": "noise",
+        "content_strategy": "procedural",
+        "depends_on": []
+      }
+    ],
+    "checks": [
+      {
+        "name": "required_paths_exist",
+        "type": "required_paths",
+        "severity": "error"
+      },
+      {
+        "name": "no_empty_required_files",
+        "type": "no_empty_required_files",
+        "severity": "error"
+      },
+      {
+        "name": "no_placeholders",
+        "type": "forbidden_strings",
+        "severity": "error",
+        "values": [
+          "Lorem ipsum",
+          "[TODO]",
+          "[placeholder]",
+          "{{",
+          "}}",
+          "INSERT CONTENT",
+          "TBD TBD"
+        ]
+      },
+      {
+        "name": "anchor_fact_consistency",
+        "type": "llm_consistency_check",
+        "severity": "error",
+        "description": "Generated filesystem files must not contradict anchor_data.facts, fixed_files, or task-critical app_seed_config anchor_records."
+      },
+      {
+        "name": "format_openability",
+        "type": "file_format_check",
+        "severity": "warn",
+        "description": "PDF, XLSX, CSV, JSON, ZIP, and SQLite files should be parseable by normal CLI/Python tools when task-relevant."
+      }
+    ]
+  },
+  "redaction_note": "External-share copy. Internal storage locations, model/vendor routing, reference seed locations, hostnames, and local workspace paths have been redacted. Persona, task, filesystem, app, and anchor facts are intentionally preserved."
+}

@@ -14,7 +14,8 @@ These pages describe **what the application does** and where behavior lives in t
 | [Core workflows](./core-workflows.md) | Prompt library, feedback, users, mentorship, flags |
 | [Analytics & reports](./analytics-and-llm-reports.md) | Metrics dashboards, coaching insights, pruned analysis, combined reports, dataset QA |
 | [Special projects & exports](./special-projects-and-exports.md) | Trace-export tooling, writer pre-check, transcript-based failure reports |
-| [Configuration & data](./configuration-and-data.md) | Guidelines, ingest, LLM settings, env vars, OpenRouter audit log, **empty `projects/` in clone and what to add locally** for special projects, public-repo hygiene |
+| [Configuration & data](./configuration-and-data.md) | Guidelines, ingest, LLM settings, env vars, **`projects/` logic vs data** hygiene, OpenRouter audit log |
+| [Data retrieval options](./data-retrieval-options.md) | How dashboards load data: local snapshots, Fleet cookie refresh, HAR bootstrap, Supabase |
 | [Operations: subprocesses & limits](./operations-subprocesses.md) | Special-project subprocesses, NDJSON streaming, timeouts, path validation (`harPath`, etc.) |
 | [Postgres migration (optional)](./postgres-migration.md) | When to leave SQLite and how Prisma supports Postgres |
 | [Observability & UX limits](./observability-and-ux-limits.md) | Structured logs, optional Sentry/OpenTelemetry, pagination/virtualization as data grows |

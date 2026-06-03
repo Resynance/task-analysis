@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { OpenclawAuditOverview } from "@/components/openclaw-audit-overview";
 import { OpenclawAuditReportViewer } from "@/components/openclaw-audit-report-viewer";
 import type { OpenclawAnalysisStreamEvent } from "@/lib/openclaw-analysis-stream";
-import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths";
+import { formatOpenclawWorldBodyForPrompt } from "@/lib/openclaw-world-body";
+import { TRACE_EXPORTS_RELATIVE_DEFAULT } from "@/lib/repo-paths-constants";
 
 const CUSTOM_SENTINEL = "";
 const LAST_WORLD_STORAGE_KEY = "openclawPanel:lastAnalysisWorldId";
@@ -86,7 +87,7 @@ export function OpenclawAnalysisPanel(props: {
   const fetchWorldBody = useCallback(async (id: string) => {
     const res = await fetch(`/api/special-projects/openclaw/worlds/${id}`);
     if (!res.ok) return null;
-    return (await res.json()) as { body: string };
+    return (await res.json()) as { body: string; bodyFormat: string };
   }, []);
 
   useEffect(() => {
@@ -106,11 +107,6 @@ export function OpenclawAnalysisPanel(props: {
           stored && list.some((w) => w.id === stored) ? stored : CUSTOM_SENTINEL;
         setSelectedWorldId(pick);
         writeStoredWorldId(pick);
-
-        if (pick) {
-          const row = await fetchWorldBody(pick);
-          if (!cancelled && row) setWorldsText(row.body);
-        }
       } finally {
         if (!cancelled) setWorldsLoading(false);
       }
@@ -144,11 +140,15 @@ export function OpenclawAnalysisPanel(props: {
   async function onWorldChoiceChange(id: string) {
     setSelectedWorldId(id);
     writeStoredWorldId(id);
-    if (!id) {
-      return;
+    setWorldsText("");
+  }
+
+  async function onLoadSelectedWorldText() {
+    if (!selectedWorldId) return;
+    const row = await fetchWorldBody(selectedWorldId);
+    if (row) {
+      setWorldsText(formatOpenclawWorldBodyForPrompt(row.body, row.bodyFormat));
     }
-    const row = await fetchWorldBody(id);
-    if (row) setWorldsText(row.body);
   }
 
   function applyStreamEvent(ev: OpenclawAnalysisStreamEvent) {
@@ -209,9 +209,9 @@ export function OpenclawAnalysisPanel(props: {
     stopRequestedRef.current = false;
 
     const trimmed = worldsText.trim();
-    if (!trimmed) {
+    if (!trimmed && !selectedWorldId) {
       setError(
-        "World text is empty. Choose a saved world or paste a one-off reference below.",
+        "Choose a saved world or paste one-off world text.",
       );
       return;
     }
@@ -233,7 +233,8 @@ export function OpenclawAnalysisPanel(props: {
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          worldsText: trimmed,
+          worldsText: trimmed || undefined,
+          openclawWorldId: trimmed ? undefined : selectedWorldId || undefined,
           taskKey: taskKey.trim() || undefined,
           limit: limitNum,
           model: model.trim() || undefined,
@@ -359,8 +360,8 @@ export function OpenclawAnalysisPanel(props: {
           >
             overview
           </Link>{" "}
-          (or use one-off text). You can edit the text below before running without changing
-          the saved copy.
+          (or use one-off text). Large worlds are resolved server-side by ID for faster
+          interactivity; only load text below when you want to override it for this run.
         </p>
         {worldsLoading ? (
           <p className="mt-3 text-sm text-zinc-500">Loading saved worlds…</p>
@@ -381,12 +382,26 @@ export function OpenclawAnalysisPanel(props: {
             </select>
           </label>
         )}
+        {selectedWorldId ? (
+          <div className="mt-3 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void onLoadSelectedWorldText()}
+              className="rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              Load selected world text into editor
+            </button>
+            <span className="text-xs text-zinc-500">
+              Keep empty to use saved world directly from backend.
+            </span>
+          </div>
+        ) : null}
         <textarea
           value={worldsText}
           onChange={(e) => setWorldsText(e.target.value)}
           rows={10}
           className={`${inputClass} mt-4 min-h-[200px] font-mono text-xs`}
-          placeholder="World reference text sent to the audit model…"
+          placeholder="Optional one-off world text override for this run…"
         />
       </section>
 
