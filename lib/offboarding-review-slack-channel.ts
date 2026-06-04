@@ -1,5 +1,6 @@
 /** Slack channel for offboarding task designer discussions. */
-export const OFFBOARDING_REVIEW_SLACK_CHANNEL_ID = "C0B6RPA9KL7";
+export const OFFBOARDING_REVIEW_SLACK_CHANNEL_ID =
+  process.env.OFFBOARDING_REVIEW_SLACK_CHANNEL_ID?.trim() || "";
 
 export const OFFBOARDING_REVIEW_SLACK_CHANNEL_NAME = "offboarding-task-designers";
 

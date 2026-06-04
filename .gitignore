@@ -156,3 +156,18 @@ next-env.d.ts
 /all-prompts-status/
 /all_prompt_status/
 /scenarios/fos-code.json
+
+# Supabase/Fleet runtime API configs (contain live credentials)
+projects/**/fleet-api-config.json
+
+# Sensitive internal tooling lists (contain real person names / investigation refs)
+tooling/purge-ext-fleet-history-paths*.txt
+
+# Internal integrity-review tooling (contains real names, Slack IDs, investigation refs)
+/ext-fleet-environment-qa/
+
+# Internal Slack conversation exports (may contain PII / real emails)
+projects/openclaw/openclaw-task-writing-sprint-slack/
+
+# Gitignored team-ID config (contains production business identifiers)
+projects/senior-review-flags/team-ids.json
