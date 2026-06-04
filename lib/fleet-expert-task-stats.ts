@@ -5,12 +5,16 @@ import {
 import { discoverExpertTaskStatsAction } from "@/lib/fleet-expert-task-stats-action";
 import { fetchFleetExpertTaskStatsFromSupabase } from "@/lib/fleet-expert-task-stats-supabase";
 
+import type { FleetExpertFirstDraftAhtBucket } from "@/lib/fleet-expert-first-draft-aht";
+
 export type FleetExpertTaskStats = {
   totalSubmissions: number | null;
   tasksCompleted: number | null;
   acceptanceRate: number | null;
   tasksNeedingReview: number | null;
   avgCreationTimeSeconds: number | null;
+  /** First-draft (v1) average handle time grouped by project/env. */
+  firstDraftAhtByEnvironment?: FleetExpertFirstDraftAhtBucket[];
 };
 
 export type FleetExpertQaStats = {

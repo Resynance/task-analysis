@@ -227,22 +227,59 @@ async function fetchRecentProductionTaskRows(
   return productionRows;
 }
 
+function summariesFromTaskRows(
+  opts: FleetSupabaseClientOptions,
+  rows: RawRecentTaskRow[],
+): Promise<FleetRecentTaskSummary[]> {
+  if (rows.length === 0) return Promise.resolve([]);
+  const taskIds = rows.map((row) => row.id);
+  return fetchAllVersionsForTaskIds(opts, taskIds).then((versionsByTaskId) =>
+    rows.map((row) => {
+      const versions = versionsByTaskId.get(row.id.toLowerCase()) ?? [];
+      const feedback = (row.eval_task_qa_feedback ?? [])
+        .map(flattenFeedback)
+        .filter((item): item is FleetTaskFeedbackItem => item != null);
+      return buildRecentTaskSummary(row, versions, feedback);
+    }),
+  );
+}
+
+/** Load full version + QA feedback history for specific eval tasks (any lifecycle). */
+export async function fetchEvalTasksWithHistoryByIds(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<FleetRecentTaskSummary[]> {
+  const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const rows: RawRecentTaskRow[] = [];
+  const chunkSize = 20;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => encodeURIComponent(id)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_tasks?` +
+      `select=${encodeURIComponent(RECENT_TASK_SELECT)}` +
+      `&id=in.(${inList})`;
+
+    const page = await supabaseGet<RawRecentTaskRow[]>(url, opts);
+    rows.push(...page);
+  }
+
+  const order = new Map(unique.map((id, index) => [id.toLowerCase(), index]));
+  rows.sort(
+    (a, b) =>
+      (order.get(a.id.toLowerCase()) ?? 999) - (order.get(b.id.toLowerCase()) ?? 999),
+  );
+
+  return summariesFromTaskRows(opts, rows);
+}
+
 export async function fetchRecentEvalTasksWithHistory(
   opts: FleetSupabaseClientOptions,
   userId: string,
   limit = FLEET_RECENT_TASKS_LIMIT,
 ): Promise<FleetRecentTaskSummary[]> {
   const rows = await fetchRecentProductionTaskRows(opts, userId, limit);
-  if (rows.length === 0) return [];
-
-  const taskIds = rows.map((row) => row.id);
-  const versionsByTaskId = await fetchAllVersionsForTaskIds(opts, taskIds);
-
-  return rows.map((row) => {
-    const versions = versionsByTaskId.get(row.id.toLowerCase()) ?? [];
-    const feedback = (row.eval_task_qa_feedback ?? [])
-      .map(flattenFeedback)
-      .filter((item): item is FleetTaskFeedbackItem => item != null);
-    return buildRecentTaskSummary(row, versions, feedback);
-  });
+  return summariesFromTaskRows(opts, rows);
 }

@@ -68,7 +68,7 @@ function prioritizedActionCandidates(chunks: string[]): string[] {
   return [...new Set([...prioritized, ...fallback])];
 }
 
-async function fetchExpertPageBundleText(input: {
+export async function fetchExpertPageBundleText(input: {
   cookie: string;
   userId: string;
   dashboardOrigin: string;
@@ -101,7 +101,7 @@ async function fetchExpertPageBundleText(input: {
   return { html, rsc, chunkPaths };
 }
 
-async function loadChunkSources(input: {
+export async function loadExpertPageChunkSources(input: {
   cookie: string;
   dashboardOrigin: string;
   chunkPaths: string[];
@@ -178,7 +178,7 @@ async function discoverExpertTaskStatsActionForOrigin(input: {
   xDeploymentId?: string;
 }): Promise<string | null> {
   const bundle = await fetchExpertPageBundleText(input);
-  const chunks = await loadChunkSources({
+  const chunks = await loadExpertPageChunkSources({
     cookie: input.cookie,
     dashboardOrigin: input.dashboardOrigin,
     chunkPaths: bundle.chunkPaths,

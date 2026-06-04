@@ -117,6 +117,12 @@ function resolveLocalPrompt(
   return null;
 }
 
+function qaReviewedFromFleetTask(
+  fleetTask: Pick<FleetUserEvalTaskWithIngest, "hasQaFeedback">,
+): boolean | null {
+  return typeof fleetTask.hasQaFeedback === "boolean" ? fleetTask.hasQaFeedback : null;
+}
+
 function rowFromFleetAndLocal(
   fleetTask: FleetUserEvalTaskWithIngest,
   local: LocalPromptRow | null,
@@ -135,6 +141,7 @@ function rowFromFleetAndLocal(
     environment: local?.envKey ?? fleetPrompt?.envKey ?? fleetTask.env_key,
     lifecycleStage:
       lifecycleFromExtra(local?.extra) ?? fleetTask.task_lifecycle_status,
+    hasQaFeedback: qaReviewedFromFleetTask(fleetTask),
     createdAtIso: createdAtIso(
       local?.sourceCreated ?? null,
       local?.createdAt ?? new Date(0),
@@ -150,6 +157,7 @@ function rowFromLocalOnly(local: LocalPromptRow): OffboardingUserTasksPdfRow {
     prompt: local.body,
     environment: local.envKey,
     lifecycleStage: lifecycleFromExtra(local.extra),
+    hasQaFeedback: null,
     createdAtIso: createdAtIso(local.sourceCreated, local.createdAt, null),
   };
 }

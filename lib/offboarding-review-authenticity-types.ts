@@ -22,12 +22,14 @@ export type OffboardingPangramTaskAnalysis = {
   topWindows: OffboardingPangramWindow[];
 };
 
-export type OffboardingPangramAuthenticityTask = UserTaskAuthenticityTaskResult & {
-  pangram: OffboardingPangramTaskAnalysis;
+/** Offboarding authenticity task — LLM review; optional legacy Pangram payload on cached reports. */
+export type OffboardingAuthenticityTask = UserTaskAuthenticityTaskResult & {
+  pangram?: OffboardingPangramTaskAnalysis;
 };
 
-export function offboardingPangramTaskAiScore(
-  task: OffboardingPangramAuthenticityTask,
-): number {
-  return task.pangram.aiScorePercent;
+/** @deprecated Use OffboardingAuthenticityTask */
+export type OffboardingPangramAuthenticityTask = OffboardingAuthenticityTask;
+
+export function offboardingPangramTaskAiScore(task: OffboardingAuthenticityTask): number {
+  return task.pangram?.aiScorePercent ?? 0;
 }

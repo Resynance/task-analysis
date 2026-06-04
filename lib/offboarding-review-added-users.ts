@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  getOffboardingReviewAddedUsersAbsolutePath,
+  type OffboardingReviewRoster,
+} from "@/lib/offboarding-review-roster";
 
 export type OffboardingReviewAddedUserEntry = {
   userId: string;
@@ -15,20 +19,8 @@ type OffboardingReviewAddedUsersFile = {
   entries: OffboardingReviewAddedUserEntry[];
 };
 
-const ADDED_USERS_RELATIVE_DEFAULT = "projects/offboarding-review/added-users.json";
-
-function getAddedUsersAbsolutePath(): string {
-  const configured = (process.env.TASK_ANALYSIS_OFFBOARDING_REVIEW_ADDED_USERS ?? "").trim();
-  if (configured) {
-    return path.isAbsolute(configured)
-      ? configured
-      : path.join(process.cwd(), configured);
-  }
-  return path.join(process.cwd(), ...ADDED_USERS_RELATIVE_DEFAULT.split("/"));
-}
-
-function readAddedUsersFile(): OffboardingReviewAddedUsersFile {
-  const file = getAddedUsersAbsolutePath();
+function readAddedUsersFile(roster: OffboardingReviewRoster): OffboardingReviewAddedUsersFile {
+  const file = getOffboardingReviewAddedUsersAbsolutePath(roster);
   if (!existsSync(file)) {
     return { updatedAtIso: new Date(0).toISOString(), entries: [] };
   }
@@ -53,14 +45,39 @@ function readAddedUsersFile(): OffboardingReviewAddedUsersFile {
   }
 }
 
-export function loadOffboardingReviewAddedUsers(): OffboardingReviewAddedUserEntry[] {
-  return readAddedUsersFile().entries;
+export function loadOffboardingReviewAddedUsers(
+  roster: OffboardingReviewRoster = "task_writers",
+): OffboardingReviewAddedUserEntry[] {
+  return readAddedUsersFile(roster).entries;
+}
+
+export async function updateOffboardingReviewAddedUserNotes(
+  userId: string,
+  notes: string | null,
+  roster: OffboardingReviewRoster = "task_writers",
+): Promise<boolean> {
+  const file = readAddedUsersFile(roster);
+  const index = file.entries.findIndex(
+    (row) => row.userId.toLowerCase() === userId.trim().toLowerCase(),
+  );
+  if (index < 0) return false;
+
+  file.entries[index] = {
+    ...file.entries[index]!,
+    notes,
+  };
+  file.updatedAtIso = new Date().toISOString();
+  const outPath = getOffboardingReviewAddedUsersAbsolutePath(roster);
+  await mkdir(path.dirname(outPath), { recursive: true });
+  await writeFile(outPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  return true;
 }
 
 export async function appendOffboardingReviewAddedUser(
   entry: Omit<OffboardingReviewAddedUserEntry, "addedAtIso"> & { addedAtIso?: string },
+  roster: OffboardingReviewRoster = "task_writers",
 ): Promise<OffboardingReviewAddedUserEntry> {
-  const file = readAddedUsersFile();
+  const file = readAddedUsersFile(roster);
   const userId = entry.userId.trim();
   const normalizedEmail = entry.email?.trim().toLowerCase() ?? null;
   const nextEntry: OffboardingReviewAddedUserEntry = {
@@ -90,7 +107,7 @@ export async function appendOffboardingReviewAddedUser(
   }
 
   file.updatedAtIso = new Date().toISOString();
-  const outPath = getAddedUsersAbsolutePath();
+  const outPath = getOffboardingReviewAddedUsersAbsolutePath(roster);
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
   return existingIndex >= 0 ? file.entries[existingIndex]! : nextEntry;

@@ -117,10 +117,19 @@ export default function SpecialProjectsHomePage() {
           href="/special-projects/offboarding-review"
           className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
         >
-          <h2 className="text-lg font-semibold text-zinc-100">Offboarding Review</h2>
+          <h2 className="text-lg font-semibold text-zinc-100">Offboarding — Task Writers</h2>
           <p className="mt-2 text-sm text-zinc-400">
-            Review flagged users from a local CSV and track per-user task authenticity and
-            similarity check outcomes when run.
+            Authenticity, similarity, and templating checks on tasks flagged writers authored.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/offboarding-review/qa"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-violet-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Offboarding — QA Feedback</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Fetch and ingest QA feedback each flagged reviewer provided on others&apos; tasks.
           </p>
         </Link>
 

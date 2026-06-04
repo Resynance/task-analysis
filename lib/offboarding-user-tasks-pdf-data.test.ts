@@ -3,7 +3,7 @@ import { buildOffboardingUserTasksReportHtml } from "@/lib/offboarding-user-task
 import type { OffboardingUserTasksPdfInput } from "@/lib/offboarding-user-tasks-pdf";
 
 describe("offboarding user tasks pdf", () => {
-  it("renders prompt, environment, lifecycle, and created date", () => {
+  it("renders prompt, environment, lifecycle, QA reviewed, and created date", () => {
     const input: OffboardingUserTasksPdfInput = {
       generatedAtIso: new Date().toISOString(),
       user: {
@@ -18,6 +18,7 @@ describe("offboarding user tasks pdf", () => {
           prompt: "Do the thing",
           environment: "harbor",
           lifecycleStage: "production",
+          hasQaFeedback: true,
           createdAtIso: "2026-01-15T12:00:00.000Z",
         },
         {
@@ -26,6 +27,7 @@ describe("offboarding user tasks pdf", () => {
           prompt: "Staging task",
           environment: "fira",
           lifecycleStage: "staging",
+          hasQaFeedback: false,
           createdAtIso: "2026-05-31T12:00:00.000Z",
         },
       ],
@@ -39,6 +41,9 @@ describe("offboarding user tasks pdf", () => {
     expect(html).toContain("staging");
     expect(html).toContain("Staging task");
     expect(html).toContain("TASK-1");
+    expect(html).toContain("QA reviewed");
+    expect(html).toContain("<td>Yes</td>");
+    expect(html).toContain("<td>No</td>");
     expect(html).not.toContain("ingested");
     expect(html).not.toContain("missing locally");
   });

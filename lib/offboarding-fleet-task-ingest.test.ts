@@ -16,6 +16,10 @@ const task: FleetUserEvalTaskRow = {
   project_id: null,
   project_name: null,
   project_key: null,
+  taskScenarioId: null,
+  scenarioTitle: null,
+  userStory: null,
+  hasQaFeedback: false,
 };
 
 describe("offboarding fleet task ingest", () => {

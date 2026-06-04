@@ -12,6 +12,8 @@ export type OffboardingFleetApiConfig = {
   supabaseRef: string;
   /** Next.js server action id for expert profile task stats (avgCreationTimeSeconds). */
   expertTaskStatsAction?: string;
+  /** Next.js server action id for expert basic profile (name, email, join date). */
+  expertBasicInfoAction?: string;
   /** URL-encoded router state tree template captured from expert profile page. */
   expertRouterStateTreeTemplate?: string;
   /** Vercel deployment id header captured from expert profile server action. */
@@ -34,7 +36,7 @@ export function patchOffboardingFleetApiConfig(
   patch: Partial<
     Pick<
       OffboardingFleetApiConfig,
-      "expertTaskStatsAction" | "expertRouterStateTreeTemplate" | "xDeploymentId"
+      "expertTaskStatsAction" | "expertBasicInfoAction" | "expertRouterStateTreeTemplate" | "xDeploymentId"
     >
   >,
 ): OffboardingFleetApiConfig {
@@ -69,6 +71,51 @@ function headerValue(
     }
   }
   return "";
+}
+
+function extractExpertBasicInfoActionFromHar(harJson: {
+  log?: {
+    entries?: Array<{
+      response?: { content?: { text?: string } };
+    }>;
+  };
+}): string | undefined {
+  for (const entry of harJson.log?.entries ?? []) {
+    const text = entry.response?.content?.text ?? "";
+    const match = text.match(
+      /createServerReference\("([0-9a-f]{40})"\)[\s\S]{0,400}getExpertBasicInfo/,
+    );
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
+
+function extractExpertBasicInfoActionFromPostHar(harJson: {
+  log?: {
+    entries?: Array<{
+      request?: {
+        url?: string;
+        method?: string;
+        postData?: { text?: string };
+        headers?: Array<{ name?: string; value?: string }>;
+      };
+      response?: { content?: { text?: string } };
+    }>;
+  };
+}): string | undefined {
+  for (const entry of harJson.log?.entries ?? []) {
+    const request = entry.request;
+    const url = request?.url ?? "";
+    if (request?.method !== "POST") continue;
+    if (!url.includes("/dashboard/data/experts/")) continue;
+    const responseText = entry.response?.content?.text ?? "";
+    if (!responseText.includes("full_name") && !responseText.includes("created_at")) {
+      continue;
+    }
+    const action = headerValue(request.headers, "next-action");
+    return action || undefined;
+  }
+  return undefined;
 }
 
 function extractExpertDashboardSettings(harJson: {
@@ -177,6 +224,7 @@ function parseConfigFile(raw: string): OffboardingFleetApiConfig {
     dashboardOrigin,
     supabaseRef,
     expertTaskStatsAction: parsed.expertTaskStatsAction?.trim() || undefined,
+    expertBasicInfoAction: parsed.expertBasicInfoAction?.trim() || undefined,
     expertRouterStateTreeTemplate:
       parsed.expertRouterStateTreeTemplate?.trim() || undefined,
     xDeploymentId: parsed.xDeploymentId?.trim() || undefined,
@@ -253,6 +301,12 @@ export function writeOffboardingFleetApiConfigFromHar(harPath: string): Offboard
     }
   }
   const expertSettings = extractExpertDashboardSettings(harJson);
+  const expertBasicInfoAction =
+    extractExpertBasicInfoActionFromHar(harJson) ??
+    extractExpertBasicInfoActionFromPostHar(harJson);
+  const previous = existsSync(configAbsolutePath())
+    ? parseConfigFile(readFileSync(configAbsolutePath(), "utf8"))
+    : null;
 
   const next: OffboardingFleetApiConfig = {
     restBase: supabase.restBase,
@@ -260,9 +314,13 @@ export function writeOffboardingFleetApiConfigFromHar(harPath: string): Offboard
     teamId: supabase.teamId,
     dashboardOrigin,
     supabaseRef: supabaseRefFromRestBase(supabase.restBase),
-    expertTaskStatsAction: expertSettings.expertTaskStatsAction,
-    expertRouterStateTreeTemplate: expertSettings.expertRouterStateTreeTemplate,
-    xDeploymentId: expertSettings.xDeploymentId,
+    expertTaskStatsAction:
+      expertSettings.expertTaskStatsAction ?? previous?.expertTaskStatsAction,
+    expertBasicInfoAction: expertBasicInfoAction ?? previous?.expertBasicInfoAction,
+    expertRouterStateTreeTemplate:
+      expertSettings.expertRouterStateTreeTemplate ??
+      previous?.expertRouterStateTreeTemplate,
+    xDeploymentId: expertSettings.xDeploymentId ?? previous?.xDeploymentId,
     extractedFrom: path.basename(har),
     extractedAtIso: new Date().toISOString(),
   };

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { importSeniorReviewFlagWriterToOffboarding } from "@/lib/senior-review-flags-offboarding-import";
+import { importSeniorReviewFlagPersonToOffboarding } from "@/lib/senior-review-flags-offboarding-import";
 import { getSeniorReviewFlagsDashboard } from "@/lib/senior-review-flags";
 import { prisma } from "@/lib/prisma";
 
@@ -12,6 +12,8 @@ const bodySchema = z
       .array(z.enum(["pending", "confirmed", "dismissed"]))
       .min(1)
       .optional(),
+    roster: z.enum(["task_writers", "qa_feedback"]).optional(),
+    roleLabel: z.string().trim().min(1).optional(),
   })
   .refine((value) => Boolean(value.creatorId || value.email), {
     message: "Provide creatorId or email for the flagged author.",
@@ -36,23 +38,19 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await importSeniorReviewFlagWriterToOffboarding(prisma, {
+    const result = await importSeniorReviewFlagPersonToOffboarding(prisma, {
       snapshot,
+      roster: parsed.data.roster ?? "task_writers",
       creatorId: parsed.data.creatorId ?? null,
       email: parsed.data.email ?? null,
       statuses: parsed.data.statuses,
+      roleLabel: parsed.data.roleLabel,
     });
 
     if (result.kind === "no_creator_identity") {
       return NextResponse.json(
         { error: "Flagged task author has no Fleet id or email.", result },
         { status: 400 },
-      );
-    }
-    if (result.kind === "writer_not_found") {
-      return NextResponse.json(
-        { error: "No flags found for that author in the current snapshot.", result },
-        { status: 404 },
       );
     }
     if (result.kind === "not_in_users_json") {

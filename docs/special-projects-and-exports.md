@@ -90,7 +90,7 @@ Archive default: `weekly-slack-summary/slackdump-archive/slackdump.sqlite` (fall
 
 **Purpose:** Track flagged workers from a local CSV, run authenticity/similarity checks against imported prompts, fetch Fleet tasks and expert stats with a cookie, and manage workflow status (pending / monitoring / cleared).
 
-**Data retrieval:** CSV + `added-users.json` + local results JSON + optional Fleet live calls — see **[Data retrieval options → Offboarding Review](./data-retrieval-options.md#offboarding-review)** and **[Get My Tasks (fetch-tasks)](./data-retrieval-options.md#offboarding-get-my-tasks-fetch-tasks)**.
+**Data retrieval:** CSV + `added-users.json` + local results JSON + optional Fleet live calls — see **[Data retrieval options → Offboarding Review](./data-retrieval-options.md#offboarding-review)**, **[Get My Tasks](./data-retrieval-options.md#offboarding-get-my-tasks-fetch-tasks)**, and **[Get My Feedback](./data-retrieval-options.md#get-my-feedback-fetch-feedback)**.
 
 **On disk:** `projects/offboarding-review/flagged-workers.csv`, `added-users.json`, `fleet-api-config.json`, `fleet-tasks/`, results snapshots.
 

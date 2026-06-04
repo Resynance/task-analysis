@@ -8,7 +8,10 @@ import {
   offboardingReviewWorkflowStatusLabel,
   type OffboardingReviewWorkflowStatus,
 } from "@/lib/offboarding-review-workflow-status";
-import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
+import type {
+  OffboardingReviewDashboardVariant,
+  OffboardingReviewPerson,
+} from "@/lib/offboarding-review-shared";
 
 type StatusUpdate = {
   workflowStatus: OffboardingReviewWorkflowStatus;
@@ -17,11 +20,12 @@ type StatusUpdate = {
 };
 
 type Props = {
+  roster: OffboardingReviewDashboardVariant;
   user: OffboardingReviewPerson;
   onStatusChange: (rowId: string, update: StatusUpdate) => void;
 };
 
-export function OffboardingReviewStatusSelect({ user, onStatusChange }: Props) {
+export function OffboardingReviewStatusSelect({ roster, user, onStatusChange }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -38,6 +42,7 @@ export function OffboardingReviewStatusSelect({ user, onStatusChange }: Props) {
           email: user.csvEmail,
           rowId: user.id,
           status: nextStatus,
+          roster,
         }),
       });
       const data = (await res.json()) as {

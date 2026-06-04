@@ -137,6 +137,12 @@ export function isOffboardingRecheckUpcoming(recheckAtIso: string | null): boole
   return parsed > Date.now();
 }
 
+/** Status dropdown on the active dashboard (includes synthetic action_ready). */
+export type OffboardingReviewDashboardStatusFilter =
+  | OffboardingReviewWorkflowStatus
+  | "all"
+  | "action_ready";
+
 export type OffboardingReviewDashboardSort =
   | "recheck"
   | "last_task_created_desc"
@@ -146,6 +152,7 @@ export type OffboardingReviewDashboardUserSortFields = {
   recheckAtIso: string | null;
   workflowStatus: OffboardingReviewWorkflowStatus;
   latestPromptCreatedAtIso: string | null;
+  actionReady24h: boolean;
 };
 
 export type OffboardingReviewDashboardMode = "active" | "boot" | "cleared";
@@ -220,6 +227,15 @@ function lastTaskCreatedSortKey(iso: string | null): number {
   return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
 }
 
+/** Users ready for action 24h+ after Slack thread creation (pending / thread_created only). */
+export function compareOffboardingReviewUsersByActionReadyPriority(
+  a: { actionReady24h: boolean },
+  b: { actionReady24h: boolean },
+): number {
+  if (a.actionReady24h !== b.actionReady24h) return a.actionReady24h ? -1 : 1;
+  return 0;
+}
+
 /** Users with a past-due recheck sort first (oldest recheck date at the very top). */
 export function compareOffboardingReviewUsersByRecheckPriority(
   a: { recheckAtIso: string | null },
@@ -264,10 +280,14 @@ export function compareOffboardingReviewUsersForDashboard(
   if (sort === "last_task_created_desc" || sort === "last_task_created_asc") {
     const byLastTask = compareOffboardingReviewUsersByLastTaskCreated(a, b, sort);
     if (byLastTask !== 0) return byLastTask;
+    const byAction = compareOffboardingReviewUsersByActionReadyPriority(a, b);
+    if (byAction !== 0) return byAction;
     return compareOffboardingReviewUsersByRecheckPriority(a, b);
   }
 
-  return compareOffboardingReviewUsersByRecheckPriority(a, b);
+  const byRecheck = compareOffboardingReviewUsersByRecheckPriority(a, b);
+  if (byRecheck !== 0) return byRecheck;
+  return compareOffboardingReviewUsersByActionReadyPriority(a, b);
 }
 
 export function sortOffboardingReviewUsersByRecheckPriority<
@@ -325,6 +345,19 @@ export function filterOffboardingReviewUsersByWorkflowStatus<
   return users.filter((user) => user.workflowStatus === status);
 }
 
+export function filterOffboardingReviewUsersByDashboardStatus<
+  T extends { workflowStatus: OffboardingReviewWorkflowStatus; actionReady24h: boolean },
+>(
+  users: T[],
+  filter: OffboardingReviewDashboardStatusFilter,
+): T[] {
+  if (filter === "all") return users;
+  if (filter === "action_ready") {
+    return users.filter((user) => user.actionReady24h);
+  }
+  return users.filter((user) => user.workflowStatus === filter);
+}
+
 export function countOffboardingReviewUsersByWorkflowStatus<
   T extends { workflowStatus: OffboardingReviewWorkflowStatus },
 >(
@@ -340,5 +373,20 @@ export function countOffboardingReviewUsersByWorkflowStatus<
   for (const status of OFFBOARDING_REVIEW_WORKFLOW_STATUSES) {
     if (!statuses.includes(status)) counts[status] = 0;
   }
+  return counts;
+}
+
+export function countOffboardingReviewUsersByDashboardStatus<
+  T extends { workflowStatus: OffboardingReviewWorkflowStatus; actionReady24h: boolean },
+>(
+  users: T[],
+  statuses: readonly OffboardingReviewWorkflowStatus[],
+): Record<OffboardingReviewDashboardStatusFilter, number> {
+  const workflowCounts = countOffboardingReviewUsersByWorkflowStatus(users, statuses);
+  const counts: Record<OffboardingReviewDashboardStatusFilter, number> = {
+    all: users.length,
+    action_ready: users.filter((user) => user.actionReady24h).length,
+    ...workflowCounts,
+  };
   return counts;
 }

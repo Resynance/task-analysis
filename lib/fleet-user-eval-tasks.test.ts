@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   flattenFleetUserEvalTask,
   flattenFleetUserEvalTaskDetail,
+  hasQaFeedbackFromRawRow,
 } from "@/lib/fleet-user-eval-tasks";
 
 describe("flattenFleetUserEvalTask", () => {
@@ -16,6 +17,12 @@ describe("flattenFleetUserEvalTask", () => {
       task_project_targets: {
         id: "tgt-1",
         project_id: "proj-1",
+        task_scenario_id: 18973,
+        task_scenarios: {
+          id: 18973,
+          scenario_title: "Demo scenario",
+          user_story: "As a user, I want to complete the workflow.",
+        },
         task_projects: { id: "proj-1", name: "Demo", project_key: "DEMO" },
       },
     });
@@ -25,7 +32,27 @@ describe("flattenFleetUserEvalTask", () => {
       env_key: "harbor",
       project_name: "Demo",
       project_key: "DEMO",
+      taskScenarioId: 18973,
+      scenarioTitle: "Demo scenario",
+      userStory: "As a user, I want to complete the workflow.",
+      hasQaFeedback: false,
     });
+  });
+
+  it("sets hasQaFeedback when QA feedback rows are embedded", () => {
+    expect(
+      hasQaFeedbackFromRawRow({ eval_task_qa_feedback: [{ id: 1 }] }),
+    ).toBe(true);
+    expect(hasQaFeedbackFromRawRow({ eval_task_qa_feedback: [] })).toBe(false);
+    expect(hasQaFeedbackFromRawRow({ eval_task_qa_feedback: null })).toBe(
+      false,
+    );
+    expect(
+      flattenFleetUserEvalTask({
+        id: "task-2",
+        eval_task_qa_feedback: [{ id: 99 }],
+      }).hasQaFeedback,
+    ).toBe(true);
   });
 
   it("includes full version and task fields on detail flatten", () => {

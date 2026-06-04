@@ -11,6 +11,7 @@ const bodySchema = z.object({
   email: z.string().trim().nullable().optional(),
   rowId: z.string().trim().min(1),
   status: z.string().trim().min(1),
+  roster: z.enum(["task_writers", "qa_feedback"]).optional(),
 });
 
 export async function POST(req: Request) {
@@ -34,6 +35,7 @@ export async function POST(req: Request) {
         : null;
 
     const { userKey, record } = await upsertOffboardingReviewUserStatus({
+      roster: parsed.data.roster ?? "task_writers",
       userId: parsed.data.userId ?? null,
       csvEmail: email,
       rowId: parsed.data.rowId,

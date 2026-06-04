@@ -300,6 +300,46 @@ Those routes call `fetchAllEvalTasksForUserIngest()` (full version + prompt), op
 
 ---
 
+## Offboarding: user-provided QA feedback (profile Activity)
+
+When an expert **reviews** other people's tasks (approvals and rejections), Fleet shows those rows on the expert profile **Activity** tab. Your `feedback.har` trace confirms the underlying Supabase filter:
+
+```http
+GET …/eval_task_qa_feedback?select=…&created_by=eq.{userId}&order=created_at.desc
+```
+
+This is the **inverse** of **Recent production tasks**, which loads feedback **on** the expert's own tasks via `eval_task_qa_feedback` embedded on `eval_tasks` where `created_by` is the task author.
+
+### Get My Feedback (fetch-feedback)
+
+**UI:** **Get My Feedback** in offboarding Actions → Fleet (`components/offboarding-review-get-feedback-modal.tsx`).
+
+**Route:** `POST /api/special-projects/offboarding-review/fetch-feedback`  
+**Code:** `lib/offboarding-review-fleet-feedback.ts` → `lib/fleet-user-provided-feedback.ts`
+
+**Request body:** same cookie + `userId` shape as Get My Tasks.
+
+**Response:** feedback counts (total, approved, rejected, ingested vs missing), full array with ingest flags, `savedPath`, `fleetExpertUrl`.
+
+**On disk:** `projects/offboarding-review/fleet-feedback/{userId}.json` (override with `TASK_ANALYSIS_OFFBOARDING_FLEET_FEEDBACK_DIR`).
+
+Each row is matched to the local `Feedback` table by `sourceFeedbackId` = Fleet feedback numeric id (string).
+
+### Ingest missing feedback
+
+**UI:** **Ingest missing feedback** inside the Get My Feedback modal (when missing rows exist).
+
+**Route:** `POST /api/special-projects/offboarding-review/ingest-missing-feedback`  
+**Code:** `lib/offboarding-ingest-missing-feedback.ts` → `lib/offboarding-fleet-feedback-ingest.ts`
+
+Upserts missing rows into Prisma `Feedback` (same pattern as CSV ingest), then refreshes the fleet-feedback cache file.
+
+### Legacy API
+
+**Route:** `POST /api/special-projects/offboarding-review/provided-feedback` — alias of fetch-feedback (no disk path in response shape).
+
+---
+
 ## Choosing a retrieval option
 
 ```text

@@ -5,6 +5,8 @@ export type OffboardingUserTasksPdfRow = {
   environment: string | null;
   lifecycleStage: string | null;
   createdAtIso: string | null;
+  /** True/false when known from Fleet; null when only in the local library. */
+  hasQaFeedback: boolean | null;
 };
 
 export type OffboardingUserTasksPdfInput = {
@@ -15,6 +17,8 @@ export type OffboardingUserTasksPdfInput = {
     email: string | null;
   };
   tasks: OffboardingUserTasksPdfRow[];
+  /** When the task list was truncated, total before limiting (combined report). */
+  totalTaskCount?: number;
 };
 
 function escapeHtml(value: string): string {
@@ -37,6 +41,12 @@ function formatDate(iso: string | null): string {
   }).format(new Date(iso));
 }
 
+function formatQaReviewedLabel(hasQaFeedback: boolean | null): string {
+  if (hasQaFeedback === true) return "Yes";
+  if (hasQaFeedback === false) return "No";
+  return "—";
+}
+
 function buildTaskHtml(task: OffboardingUserTasksPdfRow, index: number): string {
   return `<article class="task">
   <div class="task-head">
@@ -46,6 +56,7 @@ function buildTaskHtml(task: OffboardingUserTasksPdfRow, index: number): string 
     <tr><th>Project</th><td>${escapeHtml(task.project ?? "—")}</td></tr>
     <tr><th>Environment</th><td>${escapeHtml(task.environment ?? "—")}</td></tr>
     <tr><th>Lifecycle</th><td>${escapeHtml(task.lifecycleStage ?? "—")}</td></tr>
+    <tr><th>QA reviewed</th><td>${escapeHtml(formatQaReviewedLabel(task.hasQaFeedback))}</td></tr>
     <tr><th>Created</th><td>${escapeHtml(formatDate(task.createdAtIso))}</td></tr>
   </table>
   <h3>Prompt</h3>
@@ -64,6 +75,11 @@ export function buildOffboardingUserTasksReportHtml(
   ]
     .filter(Boolean)
     .join(" · ");
+  const totalTaskCount = input.totalTaskCount ?? input.tasks.length;
+  const taskCountNote =
+    totalTaskCount > input.tasks.length
+      ? `<br />Showing ${input.tasks.length} most recent of ${totalTaskCount} tasks`
+      : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -95,7 +111,7 @@ export function buildOffboardingUserTasksReportHtml(
 </head>
 <body>
   <h1>Tasks</h1>
-  <p class="meta">${escapeHtml(userLine)}<br />Generated: ${escapeHtml(generatedText)}</p>
+  <p class="meta">${escapeHtml(userLine)}<br />Generated: ${escapeHtml(generatedText)}${taskCountNote}</p>
   <h2>Tasks</h2>
   ${
     input.tasks.length > 0

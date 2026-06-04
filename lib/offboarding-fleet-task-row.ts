@@ -36,6 +36,9 @@ export function fleetTaskToImportedPromptRow(
     project_name: task.project_name?.trim() || undefined,
     project_key: task.project_key?.trim() || undefined,
     project_id: task.project_id?.trim() || undefined,
+    task_scenario_id: task.taskScenarioId ?? undefined,
+    scenario_title: task.scenarioTitle ?? undefined,
+    user_story: task.userStory ?? undefined,
     eval_task_versions: {
       id: task.evalVersionId ?? `${task.id}:eval`,
       prompt,

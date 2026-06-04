@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { problemCreationTimeSecondsFromMetadata } from "@/lib/fleet-expert-task-stats-supabase";
+import { problemCreationTimeSecondsFromMetadata } from "@/lib/fleet-expert-first-draft-aht";
 
 describe("fleet expert task stats supabase fallback", () => {
   it("reads problem_creation_time from task metadata", () => {

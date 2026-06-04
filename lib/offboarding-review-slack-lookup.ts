@@ -4,6 +4,9 @@ import {
   resolveOffboardingReviewSlackSqlitePath,
 } from "@/lib/offboarding-review-slackdump";
 import {
+  slackThreadTsToIso,
+} from "@/lib/offboarding-review-thread-action";
+import {
   findOffboardingSlackThreadForUser,
   type OffboardingSlackThreadSearchInput,
 } from "@/lib/offboarding-review-slack-thread-search";
@@ -30,6 +33,7 @@ function toSlackThreadSnapshot(
       checkedAtIso,
       threadUrl: null,
       threadTs: null,
+      threadCreatedAtIso: null,
       previewText: null,
       matchCount: 0,
       error,
@@ -41,6 +45,7 @@ function toSlackThreadSnapshot(
       checkedAtIso,
       threadUrl: null,
       threadTs: null,
+      threadCreatedAtIso: null,
       previewText: null,
       matchCount: 0,
       error: null,
@@ -51,6 +56,7 @@ function toSlackThreadSnapshot(
     checkedAtIso,
     threadUrl: match.threadUrl,
     threadTs: match.threadTs,
+    threadCreatedAtIso: slackThreadTsToIso(match.threadTs),
     previewText: match.previewText,
     matchCount: match.matchCount,
     error: null,

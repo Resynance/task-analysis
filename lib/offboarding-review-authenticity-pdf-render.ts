@@ -4,28 +4,47 @@ import {
   sortAuthenticityTasksNewestFirst,
   type UserTaskAuthenticityPdfInput,
 } from "@/lib/user-task-authenticity-pdf";
-import type { OffboardingPangramAuthenticityTask } from "@/lib/offboarding-review-authenticity-types";
-import { offboardingPangramTaskAiScore } from "@/lib/offboarding-review-authenticity-types";
+import type { OffboardingAuthenticityTask } from "@/lib/offboarding-review-authenticity-types";
+import {
+  offboardingAuthenticityTaskAiScore,
+  offboardingPangramTaskAiScore,
+} from "@/lib/offboarding-review-authenticity-summary";
+import type { UserTaskAuthenticityPdfInput } from "@/lib/user-task-authenticity-pdf";
+import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
+import {
+  TASK_LIFECYCLE_UNSET_QUERY,
+  taskLifecycleFilterShortLabel,
+} from "@/lib/task-lifecycle-filter";
 
 type Risk = "low" | "medium" | "high";
 
+export type OffboardingAuthenticityReportVariant = "standard" | "extended";
+
 export type OffboardingAuthenticityPdfInput = {
   generatedAtIso: string;
-  provider: "pangram";
+  provider: "openrouter" | "pangram" | "pangram+openrouter";
+  reportVariant?: OffboardingAuthenticityReportVariant;
+  llmModel?: string | null;
   summary: {
     total: number;
     highProbabilityScore: number;
     aiGeneratedHighProbabilityCount: number;
     overallRisk: Risk;
     rationale: string;
+    llmSummary?: UserTaskAuthenticityPdfInput["summary"]["llmSummary"];
   };
-  tasks: OffboardingPangramAuthenticityTask[];
+  tasks: OffboardingAuthenticityTask[];
 };
 
 export function isOffboardingAuthenticityPdfInput(
   report: UserTaskAuthenticityPdfInput | OffboardingAuthenticityPdfInput,
 ): report is OffboardingAuthenticityPdfInput {
-  return "provider" in report && report.provider === "pangram";
+  return (
+    "provider" in report &&
+    (report.provider === "openrouter" ||
+      report.provider === "pangram" ||
+      report.provider === "pangram+openrouter")
+  );
 }
 
 function escapeHtml(value: string): string {
@@ -67,10 +86,10 @@ function riskFromScore(score: number): Risk {
   return "low";
 }
 
-function countTasksByRating(tasks: OffboardingPangramAuthenticityTask[]): Record<Risk, number> {
+function countTasksByRating(tasks: OffboardingAuthenticityTask[]): Record<Risk, number> {
   const counts: Record<Risk, number> = { low: 0, medium: 0, high: 0 };
   for (const task of tasks) {
-    counts[riskFromScore(offboardingPangramTaskAiScore(task))] += 1;
+    counts[riskFromScore(offboardingAuthenticityTaskAiScore(task))] += 1;
   }
   return counts;
 }
@@ -97,29 +116,47 @@ function buildRatingSummaryHtml(input: OffboardingAuthenticityPdfInput): string 
 
   return `<section class="rating-summary-section">
     <h2>Rating summary</h2>
-    <p class="meta">${total} task${total === 1 ? "" : "s"} reviewed · Pangram AI-generated fraction bands: low &lt;40%, medium 40–69%, high ≥${threshold}%</p>
+    <p class="meta">${total} task${total === 1 ? "" : "s"} reviewed · LLM AI-generated score bands: low &lt;40, medium 40–69, high ≥${threshold}</p>
     <div class="rating-summary">${cards}</div>
     <p><strong>Overall:</strong> ${escapeHtml(input.summary.overallRisk)} — ${escapeHtml(input.summary.rationale)}</p>
   </section>`;
 }
 
-function buildTaskHtml(task: OffboardingPangramAuthenticityTask): string {
-  const aiScore = offboardingPangramTaskAiScore(task);
+function scoreText(n: number | null | undefined): string {
+  return n == null ? "—" : `${Math.round(n)}`;
+}
+
+function listHtml(items: string[]): string {
+  if (items.length === 0) return "";
+  return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+}
+
+function buildLlmTaskSections(task: OffboardingAuthenticityTask): string {
+  if (!task.llm) return "";
+
+  const aiDetails = task.llm.ai_generated_rationale?.trim()
+    ? `<p><strong>LLM AI-generated rationale:</strong> ${escapeHtml(
+        task.llm.ai_generated_rationale.trim(),
+      )}</p>`
+    : "";
+  const aiEvidence = task.llm.ai_generated_evidence.length
+    ? `<p><strong>LLM AI-generated evidence</strong></p>${listHtml(task.llm.ai_generated_evidence)}`
+    : "";
+  const llmRationale = `<p><strong>LLM rationale:</strong> ${escapeHtml(task.llm.rationale)}</p>${listHtml(task.llm.evidence)}`;
+
+  return `<h3>LLM review (${scoreText(task.llm.ai_generated)} AI-generated score)</h3>
+    ${llmRationale}
+    ${aiDetails}
+    ${aiEvidence}`;
+}
+
+function buildLegacyPangramSections(task: OffboardingAuthenticityTask): string {
   const pangram = task.pangram;
-  const signalItems = task.signals
-    .map(
-      (signal) =>
-        `<li><strong>${escapeHtml(signal.label)}:</strong> ${signal.score}${
-          signal.evidence.length > 0
-            ? `<ul>${signal.evidence.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
-            : ""
-        }</li>`,
-    )
-    .join("");
+  if (!pangram) return "";
 
   const windowsHtml =
     pangram.topWindows.length > 0
-      ? `<h3>Top AI segments</h3>
+      ? `<h3>Top AI segments (legacy Pangram)</h3>
         <ul class="segment-list">${pangram.topWindows
           .map(
             (window) =>
@@ -137,23 +174,8 @@ function buildTaskHtml(task: OffboardingPangramAuthenticityTask): string {
     ? `<p class="error"><strong>Pangram error:</strong> ${escapeHtml(pangram.error)}</p>`
     : "";
 
-  return `<section class="task">
-    <div class="task-head">
-      <span class="pill ${riskClass(riskFromScore(aiScore))}">${escapeHtml(
-        riskFromScore(aiScore),
-      )}</span>
-      <code>${escapeHtml(task.id)}</code>
-      <span>AI fraction score ${aiScore}</span>
-      ${
-        pangram.predictionShort
-          ? `<span>${escapeHtml(pangram.predictionShort)}</span>`
-          : ""
-      }
-    </div>
+  return `<h3>Legacy Pangram analysis</h3>
     <table class="meta-table">
-      <tr><th>Project</th><td>${escapeHtml(task.project ?? "—")}</td></tr>
-      <tr><th>Environment</th><td>${escapeHtml(task.environment ?? "—")}</td></tr>
-      <tr><th>Created</th><td>${escapeHtml(formatDate(task.createdAtIso))}</td></tr>
       <tr><th>Pangram headline</th><td>${escapeHtml(pangram.headline ?? "—")}</td></tr>
       <tr><th>AI-generated</th><td>${formatFraction(pangram.fractionAi)}</td></tr>
       <tr><th>AI-assisted</th><td>${formatFraction(pangram.fractionAiAssisted)}</td></tr>
@@ -165,11 +187,68 @@ function buildTaskHtml(task: OffboardingPangramAuthenticityTask): string {
         : ""
     }
     ${pangramError}
+    ${windowsHtml}`;
+}
+
+function formatLifecycleStatus(status: string | null | undefined): string {
+  const trimmed = status?.trim();
+  if (!trimmed) {
+    return taskLifecycleFilterShortLabel(TASK_LIFECYCLE_UNSET_QUERY);
+  }
+  return taskLifecycleFilterShortLabel(trimmed);
+}
+
+function buildTaskHtml(
+  task: OffboardingAuthenticityTask,
+  options: { showLifecycle: boolean },
+): string {
+  const reportScore = offboardingAuthenticityTaskAiScore(task);
+  const signalItems = task.signals
+    .map(
+      (signal) =>
+        `<li><strong>${escapeHtml(signal.label)}:</strong> ${signal.score}${
+          signal.evidence.length > 0
+            ? `<ul>${signal.evidence.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+            : ""
+        }</li>`,
+    )
+    .join("");
+
+  const llmSection = buildLlmTaskSections(task);
+  const llmScores = task.llm
+    ? `<div class="scores"><span>AI-generated score ${scoreText(task.llm.ai_generated)}</span></div>`
+    : "";
+
+  return `<section class="task">
+    <div class="task-head">
+      <span class="pill ${riskClass(riskFromScore(reportScore))}">${escapeHtml(
+        riskFromScore(reportScore),
+      )}</span>
+      <code>${escapeHtml(task.id)}</code>
+      <span>AI score ${reportScore}</span>
+      ${
+        task.pangram
+          ? `<span class="muted">Legacy Pangram ${offboardingPangramTaskAiScore(task)}</span>`
+          : ""
+      }
+    </div>
+    <table class="meta-table">
+      <tr><th>Project</th><td>${escapeHtml(task.project ?? "—")}</td></tr>
+      <tr><th>Environment</th><td>${escapeHtml(task.environment ?? "—")}</td></tr>
+      ${
+        options.showLifecycle
+          ? `<tr><th>Lifecycle</th><td>${escapeHtml(formatLifecycleStatus(task.lifecycleStatus))}</td></tr>`
+          : ""
+      }
+      <tr><th>Created</th><td>${escapeHtml(formatDate(task.createdAtIso))}</td></tr>
+    </table>
+    ${llmScores}
     <h3>Full prompt</h3>
     <pre class="prompt">${escapeHtml(task.text)}</pre>
     <h3>Deterministic signals</h3>
     ${signalItems ? `<ul>${signalItems}</ul>` : "<p>No deterministic signals flagged.</p>"}
-    ${windowsHtml}
+    ${llmSection || "<p>No LLM review available for this task.</p>"}
+    ${buildLegacyPangramSections(task)}
   </section>`;
 }
 
@@ -185,13 +264,17 @@ export function buildOffboardingAuthenticityReportHtml(
       });
 
   const sortedTasks = sortAuthenticityTasksNewestFirst(input.tasks);
+  const showLifecycle = true;
+
+  const title = "Offboarding authenticity report";
+  const scopeLine = `<br />Scope: ${OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS} most recent QA-reviewed tasks (any lifecycle)`;
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Offboarding authenticity report (Pangram)</title>
+<title>${escapeHtml(title)}</title>
 <style>
   @page { size: A4; margin: 14mm; }
   body { color: #18181b; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 10.5pt; line-height: 1.45; margin: 0; padding: 10mm 12mm; }
@@ -216,6 +299,7 @@ export function buildOffboardingAuthenticityReportHtml(
   .risk-high { color: #be123c; }
   .risk-medium { color: #b45309; }
   .risk-low { color: #047857; }
+  .muted { color: #71717a; font-size: 9pt; }
   .error { color: #be123c; }
   .prompt { background: #fafafa; border: 1px solid #e4e4e7; border-radius: 5px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 8.8pt; line-height: 1.35; margin: 0; padding: 8pt; white-space: pre-wrap; word-break: break-word; }
   .segment-list { list-style: none; margin: 4pt 0 8pt 0; padding: 0; }
@@ -230,11 +314,11 @@ export function buildOffboardingAuthenticityReportHtml(
 </style>
 </head>
 <body>
-  <h1>Offboarding authenticity report</h1>
-  <p class="meta">Generated: ${escapeHtml(generatedText)} · Provider: Pangram AI detection (v3)</p>
+  <h1>${escapeHtml(title)}</h1>
+  <p class="meta">Generated: ${escapeHtml(generatedText)}${scopeLine}</p>
   ${buildRatingSummaryHtml(input)}
   <h2>Task results</h2>
-  ${sortedTasks.map(buildTaskHtml).join("\n")}
+  ${sortedTasks.map((task) => buildTaskHtml(task, { showLifecycle })).join("\n")}
   <p class="hint">Use your browser's print dialog and choose <strong>Save as PDF</strong> to download a PDF file.</p>
 </body>
 </html>`;

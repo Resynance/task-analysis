@@ -80,19 +80,34 @@ export type SeniorReviewFlagsOffboardingImportResult = {
   skipped: SeniorReviewFlagsOffboardingImportSkipped[];
 };
 
+export type SeniorReviewFlagsOffboardingRoster = "task_writers" | "qa_feedback";
+
+export type SeniorReviewFlagsOffboardingPresenceSlice = {
+  userIds: string[];
+  emails: string[];
+};
+
 export type SeniorReviewFlagsOffboardingImportSingleResult =
-  | { kind: "imported"; row: SeniorReviewFlagsOffboardingImportRow }
-  | { kind: "already_on_dashboard"; row: SeniorReviewFlagsOffboardingImportRow }
+  | {
+      kind: "imported";
+      row: SeniorReviewFlagsOffboardingImportRow;
+      roster: SeniorReviewFlagsOffboardingRoster;
+    }
+  | {
+      kind: "already_on_dashboard";
+      row: SeniorReviewFlagsOffboardingImportRow;
+      roster: SeniorReviewFlagsOffboardingRoster;
+    }
   | {
       kind: "not_in_users_json";
       skipped: SeniorReviewFlagsOffboardingImportSkipped;
     }
-  | { kind: "no_creator_identity" }
-  | { kind: "writer_not_found" };
+  | { kind: "no_creator_identity" };
 
+/** Per-roster membership on offboarding dashboards (independent user lists). */
 export type SeniorReviewFlagsOffboardingPresence = {
-  userIds: string[];
-  emails: string[];
+  task_writers: SeniorReviewFlagsOffboardingPresenceSlice;
+  qa_feedback: SeniorReviewFlagsOffboardingPresenceSlice;
 };
 
 export type SeniorReviewFlagWriterAggregate = {

@@ -2,12 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { summarizeOffboardingPangramAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
-import type { OffboardingPangramAuthenticityAnalysis } from "@/lib/offboarding-review-pangram-authenticity";
+import { summarizeOffboardingAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
+import type { OffboardingAuthenticityAnalysis } from "@/lib/offboarding-review-pangram-authenticity";
 import {
   isOffboardingAuthenticityPdfInput,
   type OffboardingAuthenticityPdfInput,
+  type OffboardingAuthenticityReportVariant,
 } from "@/lib/offboarding-review-authenticity-pdf-render";
+import { OFFBOARDING_AUTHENTICITY_LLM_MODEL } from "@/lib/offboarding-review-authenticity-llm";
 import { sortAuthenticityTasksNewestFirst } from "@/lib/user-task-authenticity-pdf";
 import { enrichAuthenticityTaskResultsFromPromptLibrary } from "@/lib/user-task-authenticity-task-meta";
 import type { UserTaskAuthenticityPdfInput } from "@/lib/user-task-authenticity-pdf";
@@ -66,35 +68,63 @@ async function writeAuthenticityReportsFile(
   await writeFile(file, `${JSON.stringify(content, null, 2)}\n`, "utf8");
 }
 
+export function offboardingAuthenticityReportStorageKey(input: {
+  userId: string;
+  email: string | null;
+}): string | null {
+  return offboardingSnapshotKey(input.userId, input.email);
+}
+
+function legacyExtendedAuthenticityReportStorageKey(input: {
+  userId: string;
+  email: string | null;
+}): string | null {
+  const base = offboardingSnapshotKey(input.userId, input.email);
+  if (!base) return null;
+  return `${base}:extended`;
+}
+
 export function buildAuthenticityPdfInputFromPangramAnalysis(
-  analysis: OffboardingPangramAuthenticityAnalysis,
+  analysis: OffboardingAuthenticityAnalysis,
   generatedAtIso?: string,
+  variant: OffboardingAuthenticityReportVariant = "extended",
 ): OffboardingAuthenticityPdfInput {
   const highProbabilityScore = OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE;
   const tasks = sortAuthenticityTasksNewestFirst(analysis.tasks);
-  const summary = summarizeOffboardingPangramAuthenticity(tasks, highProbabilityScore);
+  const summary = summarizeOffboardingAuthenticity(
+    tasks,
+    highProbabilityScore,
+    analysis.llmSummary,
+  );
   return {
     generatedAtIso: generatedAtIso ?? new Date().toISOString(),
-    provider: "pangram",
+    provider: "openrouter",
+    reportVariant: variant,
+    llmModel: analysis.llmModel ?? OFFBOARDING_AUTHENTICITY_LLM_MODEL,
     summary: {
       total: summary.total,
       highProbabilityScore,
       aiGeneratedHighProbabilityCount: summary.highRiskCount,
       overallRisk: summary.overallRisk,
       rationale: summary.rationale,
+      llmSummary: analysis.llmSummary,
     },
     tasks,
   };
 }
 
+/** @deprecated Alias — name retained for call sites. */
+export const buildAuthenticityPdfInputFromAnalysis =
+  buildAuthenticityPdfInputFromPangramAnalysis;
+
 export async function saveOffboardingAuthenticityPdfReport(
   input: { userId: string; email: string | null },
   report: OffboardingAuthenticityPdfInput,
 ): Promise<void> {
-  const key = offboardingSnapshotKey(input.userId, input.email);
+  const key = offboardingAuthenticityReportStorageKey(input);
   if (!key) return;
   const file = readAuthenticityReportsFile();
-  file.byUserKey[key] = report;
+  file.byUserKey[key] = { ...report, reportVariant: report.reportVariant ?? "extended" };
   file.updatedAtIso = new Date().toISOString();
   await writeAuthenticityReportsFile(file);
 }
@@ -103,9 +133,10 @@ export function loadOffboardingAuthenticityPdfReport(input: {
   userId: string;
   email: string | null;
 }): OffboardingAuthenticityPdfInput | UserTaskAuthenticityPdfInput | null {
-  const key = offboardingSnapshotKey(input.userId, input.email);
+  const key = offboardingAuthenticityReportStorageKey(input);
   if (!key) return null;
-  return readAuthenticityReportsFile().byUserKey[key] ?? null;
+  const byUserKey = readAuthenticityReportsFile().byUserKey;
+  return byUserKey[key] ?? byUserKey[legacyExtendedAuthenticityReportStorageKey(input)!] ?? null;
 }
 
 async function enrichAuthenticityPdfInput(
@@ -144,5 +175,7 @@ export async function loadOffboardingAuthenticityPdfReportEnriched(
   }
   return enriched;
 }
+
+export type { OffboardingAuthenticityReportVariant };
 
 export { isOffboardingAuthenticityPdfInput };

@@ -13,6 +13,14 @@ export const projectDataDenyPatterns = [
   { re: /^writer-quality-analysis\//, msg: "writer-quality-analysis/ slackdump data" },
   { re: /^ext-fleet-environment-qa\/slackdump-archive\//, msg: "ext-fleet-environment-qa slackdump archive" },
   { re: /^ext-fleet-environment-qa\/export\//, msg: "ext-fleet-environment-qa Slack JSON export" },
+  {
+    re: /^ext-fleet-environment-qa\/nancy-power-.*\.(json|pdf)$/i,
+    msg: "ext-fleet-environment-qa Nancy Power analysis export",
+  },
+  {
+    re: /^ext-fleet-environment-qa\/manual-canvas-versions\/(?!README\.md$).+/i,
+    msg: "ext-fleet-environment-qa manual canvas investigation artifacts",
+  },
   { re: /^channels-[^/]+\.json$/i, msg: "Slack channel export JSON" },
   { re: /^\.playwright-mcp\//, msg: "Playwright MCP scratch logs" },
 
@@ -25,10 +33,16 @@ export const projectDataDenyPatterns = [
 
   // projects/ runtime exports
   { re: /^projects\/[^/]+\/fleet-tasks\//, msg: "projects fleet-tasks export" },
+  { re: /^projects\/[^/]+\/fleet-feedback\//, msg: "projects fleet-feedback export" },
   { re: /^projects\/[^/]+\/snapshot\.json$/, msg: "projects snapshot.json" },
   { re: /^projects\/[^/]+\/added-users\.json$/, msg: "projects added-users.json" },
+  { re: /^projects\/[^/]+\/qa-added-users\.json$/, msg: "projects qa-added-users.json" },
   { re: /^projects\/[^/]+\/expert-task-stats\.json$/, msg: "projects expert-task-stats.json" },
   { re: /^projects\/[^/]+\/user-statuses\.json$/, msg: "projects user-statuses.json" },
+  { re: /^projects\/[^/]+\/qa-user-statuses\.json$/, msg: "projects qa-user-statuses.json" },
+  { re: /^projects\/[^/]+\/user-notes\.json$/, msg: "projects user-notes.json" },
+  { re: /^projects\/[^/]+\/qa-user-notes\.json$/, msg: "projects qa-user-notes.json" },
+  { re: /^projects\/[^/]+\/qa-flagged-reviewers\.csv$/i, msg: "projects qa-flagged-reviewers.csv" },
   { re: /^projects\/[^/]+\/results\.json$/, msg: "projects results.json" },
   {
     re: /^projects\/[^/]+\/[a-z]+-reports\.json$/,
@@ -37,6 +51,10 @@ export const projectDataDenyPatterns = [
   {
     re: /^projects\/[^/]+\/recent-tasks-feedback-analysis\.json$/,
     msg: "projects recent-tasks-feedback-analysis.json",
+  },
+  {
+    re: /^projects\/[^/]+\/qa-feedback-conflicts-analysis\.json$/,
+    msg: "projects qa-feedback-conflicts-analysis.json",
   },
   { re: /^projects\/fleet-graded-assessments\//, msg: "graded assessments export tree" },
   { re: /^projects\/.*\/workflow-steps-by-task\//, msg: "projects workflow-steps-by-task export" },

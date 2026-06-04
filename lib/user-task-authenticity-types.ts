@@ -42,6 +42,8 @@ export type UserTaskAuthenticityInputTask = {
   project: string | null;
   environment: string | null;
   createdAtIso: string | null;
+  /** Fleet `task_lifecycle_status` when known (extended offboarding reports). */
+  lifecycleStatus?: string | null;
 };
 
 export type UserTaskAuthenticityUserOption = {
@@ -81,6 +83,8 @@ export type UserTaskAuthenticityTaskResult = {
   project: string | null;
   environment: string | null;
   createdAtIso: string | null;
+  /** Fleet `task_lifecycle_status` when known (extended offboarding reports). */
+  lifecycleStatus?: string | null;
   aht: UserTaskAuthenticityAht | null;
   text: string;
   textPreview: string;

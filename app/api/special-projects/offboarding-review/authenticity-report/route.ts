@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 const requestSchema = z.object({
   userId: z.string().trim().min(1),
   email: z.string().trim().email().nullable().optional(),
+  cookie: z.string().trim().optional(),
 });
 
 export async function GET(req: Request) {
@@ -44,6 +45,7 @@ export async function POST(req: Request) {
     const job = startOffboardingAuthenticityJob(prisma, {
       userId: parsed.data.userId,
       email: parsed.data.email ?? null,
+      cookie: parsed.data.cookie ?? null,
     });
     return NextResponse.json({ job }, { status: 202 });
   } catch (error) {

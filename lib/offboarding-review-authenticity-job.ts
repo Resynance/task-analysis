@@ -1,15 +1,13 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import {
-  analyzeOffboardingAuthenticityWithPangram,
-} from "@/lib/offboarding-review-pangram-authenticity";
-import { summarizeOffboardingPangramAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
+import { analyzeOffboardingAuthenticityExtended } from "@/lib/offboarding-review-pangram-authenticity";
+import { summarizeOffboardingAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
 import {
   buildAuthenticityPdfInputFromPangramAnalysis,
   OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE,
   saveOffboardingAuthenticityPdfReport,
 } from "@/lib/offboarding-review-authenticity-pdf";
+import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
 import {
-  OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS,
   offboardingSnapshotKey,
   upsertOffboardingResultSnapshot,
 } from "@/lib/offboarding-review";
@@ -30,6 +28,10 @@ type InternalState = {
   byKey: Record<string, OffboardingAuthenticityJob>;
 };
 
+function jobStorageKey(userId: string, email: string | null): string | null {
+  return offboardingSnapshotKey(userId, email);
+}
+
 function state(): InternalState {
   const g = globalThis as typeof globalThis & {
     __offboardingAuthenticityJobs?: InternalState;
@@ -44,16 +46,20 @@ export function getOffboardingAuthenticityJob(
   userId: string,
   email: string | null,
 ): OffboardingAuthenticityJob | null {
-  const key = offboardingSnapshotKey(userId, email);
+  const key = jobStorageKey(userId, email);
   if (!key) return null;
   return state().byKey[key] ?? null;
 }
 
 export function startOffboardingAuthenticityJob(
   prisma: PrismaClient,
-  input: { userId: string; email: string | null },
+  input: {
+    userId: string;
+    email: string | null;
+    cookie?: string | null;
+  },
 ): OffboardingAuthenticityJob {
-  const key = offboardingSnapshotKey(input.userId, input.email);
+  const key = jobStorageKey(input.userId, input.email);
   if (!key) {
     throw new Error("Cannot start authenticity job without user key");
   }
@@ -73,21 +79,23 @@ export function startOffboardingAuthenticityJob(
 
   void (async () => {
     try {
-      const analysis = await analyzeOffboardingAuthenticityWithPangram(prisma, {
+      const analysis = await analyzeOffboardingAuthenticityExtended(prisma, {
         userId: input.userId,
-        maxTasks: OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS,
+        cookie: input.cookie,
+        maxTasks: OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS,
       });
       const checkedAtIso = new Date().toISOString();
-      const summary = summarizeOffboardingPangramAuthenticity(
+      const summary = summarizeOffboardingAuthenticity(
         analysis.tasks,
         OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE,
+        analysis.llmSummary,
       );
-      const error = analysis.pangramError ?? analysis.loadError;
+      const error = analysis.llmError ?? analysis.loadError;
 
       if (analysis.tasks.length > 0) {
         await saveOffboardingAuthenticityPdfReport(
           { userId: input.userId, email: input.email },
-          buildAuthenticityPdfInputFromPangramAnalysis(analysis, checkedAtIso),
+          buildAuthenticityPdfInputFromPangramAnalysis(analysis, checkedAtIso, "extended"),
         );
       }
 

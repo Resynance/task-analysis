@@ -12,6 +12,10 @@ import { isProductionTaskLifecycleStatus } from "@/lib/task-lifecycle";
 import { OffboardingReviewIngestMissingTasks } from "@/components/offboarding-review-ingest-missing-tasks";
 import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import {
+  formatFirstDraftAhtBucketLine,
+  overallFirstDraftAhtSeconds,
+} from "@/lib/fleet-expert-first-draft-aht";
+import {
   formatAvgCreationTimePerTask,
   type OffboardingReviewExpertTaskStatsSnapshot,
   type OffboardingReviewPerson,
@@ -25,6 +29,7 @@ export type OffboardingFetchedFleetTask = {
   env_key: string | null;
   project_name: string | null;
   project_key: string | null;
+  hasQaFeedback: boolean;
   ingestStatus: "ingested" | "missing";
   localPromptId: string | null;
 };
@@ -311,18 +316,36 @@ export const OffboardingReviewGetTasksModal = forwardRef<
                     </>
                   ) : null}
                 </p>
-                {result.expertTaskStats?.avgCreationTimeSeconds != null ? (
-                  <p className="mt-2 text-zinc-300">
-                    Avg time per task:{" "}
-                    <strong>
-                      {formatAvgCreationTimePerTask(
-                        result.expertTaskStats.avgCreationTimeSeconds,
-                      )}
-                    </strong>
-                    {result.expertTaskStats.acceptanceRate != null
-                      ? ` · ${result.expertTaskStats.acceptanceRate}% acceptance`
-                      : ""}
-                  </p>
+                {result.expertTaskStats?.avgCreationTimeSeconds != null ||
+                (result.expertTaskStats?.firstDraftAhtByEnvironment.length ?? 0) > 0 ? (
+                  <div className="mt-2 text-zinc-300">
+                    <p>
+                      First-draft avg:{" "}
+                      <strong>
+                        {formatAvgCreationTimePerTask(
+                          overallFirstDraftAhtSeconds(
+                            result.expertTaskStats?.firstDraftAhtByEnvironment ?? [],
+                          ) ?? result.expertTaskStats?.avgCreationTimeSeconds ?? null,
+                        )}
+                      </strong>
+                      {result.expertTaskStats?.acceptanceRate != null
+                        ? ` · ${result.expertTaskStats.acceptanceRate}% acceptance`
+                        : ""}
+                    </p>
+                    {(result.expertTaskStats?.firstDraftAhtByEnvironment.length ?? 0) >
+                    0 ? (
+                      <ul className="mt-1 space-y-0.5 text-xs text-zinc-500">
+                        {result.expertTaskStats!.firstDraftAhtByEnvironment.map((bucket) => (
+                          <li key={bucket.groupKey}>
+                            {formatFirstDraftAhtBucketLine(
+                              bucket,
+                              formatAvgCreationTimePerTask,
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
                 ) : result.expertTaskStatsError ? (
                   <p className="mt-2 text-sm text-amber-200/90" role="status">
                     Avg time per task unavailable: {result.expertTaskStatsError}
@@ -344,6 +367,7 @@ export const OffboardingReviewGetTasksModal = forwardRef<
                       <th className="px-3 py-2 font-medium">Ingest</th>
                       <th className="px-3 py-2 font-medium">Key</th>
                       <th className="px-3 py-2 font-medium">Status</th>
+                      <th className="px-3 py-2 font-medium">QA reviewed</th>
                       <th className="px-3 py-2 font-medium">Env</th>
                       <th className="px-3 py-2 font-medium">Project</th>
                       <th className="px-3 py-2 font-medium">Created</th>
@@ -377,6 +401,15 @@ export const OffboardingReviewGetTasksModal = forwardRef<
                         </td>
                         <td className="px-3 py-2 text-zinc-400">
                           {task.task_lifecycle_status ?? "—"}
+                        </td>
+                        <td className="px-3 py-2">
+                          {task.hasQaFeedback ? (
+                            <span className="rounded-full border border-sky-900/70 bg-sky-950/25 px-2 py-0.5 text-[11px] font-medium text-sky-200/90">
+                              Yes
+                            </span>
+                          ) : (
+                            <span className="text-zinc-500">No</span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-zinc-400">{task.env_key ?? "—"}</td>
                         <td className="px-3 py-2 text-zinc-400">

@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 export default async function OffboardingReviewPage() {
-  const data = await loadOffboardingReviewDashboard(prisma);
+  const data = await loadOffboardingReviewDashboard(prisma, { roster: "task_writers" });
   const slackArchiveStatus = loadOffboardingReviewSlackArchiveStatus();
   const { active, boot, cleared } = partitionOffboardingReviewUsers(data.users);
   const dashboardCounts = offboardingReviewDashboardCounts(data.users);
@@ -22,17 +22,22 @@ export default async function OffboardingReviewPage() {
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 py-14">
       <header className="border-b border-zinc-800/80 pb-8">
         <p className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-[0.25em] text-zinc-500">
-          Special projects / Offboarding review
+          Special projects / Offboarding review / Task writers
         </p>
         <h1 className="mt-2 font-[family-name:var(--font-display)] text-4xl font-semibold tracking-tight text-zinc-50">
-          Offboarding Review
+          Offboarding — Task Writers
         </h1>
         <p className="mt-3 max-w-3xl text-zinc-400">
-          Starts from a local flagged-workers CSV and maps each person to Fleet users (by
-          email). Run per-user checks from this dashboard to store and display latest
-          task-authenticity and similarity outcomes.
+          Task-writer roster only (separate from QA feedback). Seeded from your flagged-workers
+          CSV; run authenticity, similarity, and templating checks on tasks they authored.
         </p>
-        <p className="mt-3 text-sm">
+        <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <Link
+            href="/special-projects/offboarding-review/qa"
+            className="text-violet-200/90 underline-offset-4 hover:text-violet-100 hover:underline"
+          >
+            QA feedback dashboard →
+          </Link>
           <Link
             href="/special-projects"
             className="text-amber-200/90 underline-offset-4 hover:text-amber-100 hover:underline"
@@ -69,6 +74,7 @@ export default async function OffboardingReviewPage() {
         initialUsers={active}
         initialSlackArchiveStatus={slackArchiveStatus}
         dashboardMode="active"
+        dashboardVariant="task_writers"
         allExistingUserIds={allExistingUserIds}
         dashboardCounts={dashboardCounts}
       />

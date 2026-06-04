@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 export default async function OffboardingReviewBootPage() {
-  const data = await loadOffboardingReviewDashboard(prisma);
+  const data = await loadOffboardingReviewDashboard(prisma, { roster: "task_writers" });
   const slackArchiveStatus = loadOffboardingReviewSlackArchiveStatus();
   const { active, boot, cleared } = partitionOffboardingReviewUsers(data.users);
   const dashboardCounts = offboardingReviewDashboardCounts(data.users);
@@ -29,12 +29,18 @@ export default async function OffboardingReviewBootPage() {
           Users marked as boot are tracked separately from the active offboarding review
           queue. Change a user&apos;s status to move them back to the main dashboard.
         </p>
-        <p className="mt-3 text-sm">
+        <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
           <Link
             href="/special-projects/offboarding-review"
             className="text-amber-200/90 underline-offset-4 hover:text-amber-100 hover:underline"
           >
-            ← Active offboarding review
+            ← Active task writers review
+          </Link>
+          <Link
+            href="/special-projects/offboarding-review/qa"
+            className="text-violet-200/90 underline-offset-4 hover:text-violet-100 hover:underline"
+          >
+            QA feedback dashboard
           </Link>
         </p>
       </header>
@@ -52,6 +58,7 @@ export default async function OffboardingReviewBootPage() {
         initialUsers={boot}
         initialSlackArchiveStatus={slackArchiveStatus}
         dashboardMode="boot"
+        dashboardVariant="task_writers"
         allExistingUserIds={allExistingUserIds}
         dashboardCounts={dashboardCounts}
       />

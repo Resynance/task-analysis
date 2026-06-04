@@ -1,4 +1,10 @@
 import type { FleetSupabaseClientOptions } from "@/lib/fleet-pass-at-k";
+import { problemCreationTimeSecondsFromMetadata } from "@/lib/fleet-expert-first-draft-aht";
+import {
+  FLEET_TASK_PROJECT_TARGET_SCENARIO_SELECT,
+  scenarioFromRawTarget,
+  type RawFleetTaskProjectTargetEmbed,
+} from "@/lib/fleet-task-scenario";
 
 export type FleetUserEvalTaskRow = {
   id: string;
@@ -10,6 +16,11 @@ export type FleetUserEvalTaskRow = {
   project_id: string | null;
   project_name: string | null;
   project_key: string | null;
+  taskScenarioId: number | null;
+  scenarioTitle: string | null;
+  userStory: string | null;
+  /** True when at least one QA feedback row exists on this task. */
+  hasQaFeedback: boolean;
 };
 
 export type FleetEvalTaskVersionPayload = {
@@ -35,13 +46,15 @@ export type FleetUserEvalTaskDetailRow = FleetUserEvalTaskRow & {
 const USER_TASK_SELECT =
   "id,key,env_key,task_lifecycle_status,created_at,task_project_target_id," +
   "eval_task_versions!eval_tasks_current_version_fk(id,env_key)," +
-  "task_project_targets(id,project_id,task_projects(id,name,project_key))";
+  `task_project_targets(${FLEET_TASK_PROJECT_TARGET_SCENARIO_SELECT}),` +
+  "eval_task_qa_feedback!eval_task_qa_feedback_eval_task_id_fkey(id)";
 
 /** Matches Fleet UI export: full current version + task fields for ingest. */
 export const USER_TASK_INGEST_SELECT =
   "id,key,env_key,created_at,created_by,task_lifecycle_status,task_modality,team_id,task_project_target_id," +
   "eval_task_versions!eval_tasks_current_version_fk(id,prompt,env_key,version_no,metadata,factual_answer)," +
-  "task_project_targets(id,project_id,task_projects(id,name,project_key))";
+  `task_project_targets(${FLEET_TASK_PROJECT_TARGET_SCENARIO_SELECT}),` +
+  "eval_task_qa_feedback!eval_task_qa_feedback_eval_task_id_fkey(id)";
 
 const USER_TASK_DETAIL_SELECT = USER_TASK_INGEST_SELECT;
 
@@ -58,6 +71,8 @@ type RawEvalTaskVersionRow = RawEvalVersion & {
   task_id?: string;
 };
 
+type RawQaFeedbackRef = { id?: number | string | null };
+
 type RawEvalTaskRow = {
   id: string;
   key?: string | null;
@@ -69,18 +84,16 @@ type RawEvalTaskRow = {
   task_project_target_id?: string | null;
   team_id?: string | null;
   eval_task_versions?: RawEvalVersion | null;
-  task_project_targets?:
-    | {
-        id?: string;
-        project_id?: string;
-        task_projects?: {
-          id?: string;
-          name?: string | null;
-          project_key?: string | null;
-        } | null;
-      }
-    | null;
+  task_project_targets?: RawFleetTaskProjectTargetEmbed | null;
+  eval_task_qa_feedback?: RawQaFeedbackRef[] | null;
 };
+
+export function hasQaFeedbackFromRawRow(
+  row: Pick<RawEvalTaskRow, "eval_task_qa_feedback">,
+): boolean {
+  const feedback = row.eval_task_qa_feedback;
+  return Array.isArray(feedback) && feedback.length > 0;
+}
 
 export function flattenFleetUserEvalTask(row: RawEvalTaskRow): FleetUserEvalTaskRow {
   const version =
@@ -95,6 +108,7 @@ export function flattenFleetUserEvalTask(row: RawEvalTaskRow): FleetUserEvalTask
     target?.task_projects && typeof target.task_projects === "object"
       ? target.task_projects
       : null;
+  const scenario = scenarioFromRawTarget(target);
 
   return {
     id: row.id,
@@ -106,6 +120,10 @@ export function flattenFleetUserEvalTask(row: RawEvalTaskRow): FleetUserEvalTask
     project_id: target?.project_id ?? project?.id ?? null,
     project_name: project?.name ?? null,
     project_key: project?.project_key ?? null,
+    taskScenarioId: scenario.taskScenarioId,
+    scenarioTitle: scenario.scenarioTitle,
+    userStory: scenario.userStory,
+    hasQaFeedback: hasQaFeedbackFromRawRow(row),
   };
 }
 
@@ -181,6 +199,8 @@ function rawVersionToPayload(version: RawEvalVersion): FleetEvalTaskVersionPaylo
 const VERSION_BY_TASK_SELECT =
   "id,task_id,prompt,env_key,version_no,metadata,factual_answer";
 
+const FIRST_DRAFT_VERSION_SELECT = "id,task_id,env_key,version_no,metadata";
+
 /** When current_version embed has no prompt, load versions by task_id (newest with text first). */
 export async function fetchBestEvalVersionsByTaskIds(
   opts: FleetSupabaseClientOptions,
@@ -213,6 +233,47 @@ export async function fetchBestEvalVersionsByTaskIds(
   }
 
   return best;
+}
+
+/** v1 rows with creation-time metadata for first-draft AHT. */
+export async function fetchFirstDraftVersionsByTaskIds(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<
+  Map<string, { envKey: string | null; creationTimeSeconds: number }>
+> {
+  const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
+  const out = new Map<string, { envKey: string | null; creationTimeSeconds: number }>();
+  if (unique.length === 0) return out;
+
+  const chunkSize = 40;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => encodeURIComponent(id)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_task_versions?` +
+      `select=${encodeURIComponent(FIRST_DRAFT_VERSION_SELECT)}` +
+      `&task_id=in.(${inList})` +
+      `&version_no=eq.1`;
+
+    const rows = await supabaseGet<RawEvalTaskVersionRow[]>(url, opts);
+    for (const row of rows) {
+      const taskId = row.task_id?.trim();
+      if (!taskId) continue;
+      const key = taskId.toLowerCase();
+      if (out.has(key)) continue;
+
+      const creationTimeSeconds = problemCreationTimeSecondsFromMetadata(row.metadata ?? null);
+      if (creationTimeSeconds == null) continue;
+
+      out.set(key, {
+        envKey: row.env_key?.trim() || null,
+        creationTimeSeconds,
+      });
+    }
+  }
+
+  return out;
 }
 
 async function supabaseGet<T>(url: string, opts: FleetSupabaseClientOptions): Promise<T> {

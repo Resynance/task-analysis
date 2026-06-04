@@ -2,9 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  OffboardingReviewExportFeedbackPdf,
+  type OffboardingReviewExportFeedbackPdfHandle,
+} from "@/components/offboarding-review-export-feedback-pdf";
+import {
   OffboardingReviewExportTasksPdf,
   type OffboardingReviewExportTasksPdfHandle,
 } from "@/components/offboarding-review-export-tasks-pdf";
+import {
+  OffboardingReviewGetFeedbackModal,
+  type OffboardingReviewFeedbackModalHandle,
+} from "@/components/offboarding-review-get-feedback-modal";
+import {
+  OffboardingReviewQaConflictsModal,
+  type OffboardingReviewQaConflictsModalHandle,
+} from "@/components/offboarding-review-qa-conflicts-modal";
 import {
   OffboardingReviewGetTasksModal,
   type OffboardingReviewModalHandle,
@@ -15,19 +27,24 @@ import {
 } from "@/components/offboarding-review-recent-tasks-modal";
 import {
   offboardingUserHasExportableReports,
+  type OffboardingReviewDashboardVariant,
   type OffboardingReviewExpertTaskStatsSnapshot,
   type OffboardingReviewPerson,
 } from "@/lib/offboarding-review-shared";
+import type { QaFeedbackConflictsAnalysisResponse } from "@/lib/offboarding-qa-feedback-conflicts-types";
 
-type Props = {
+type WriterActionsProps = {
+  variant?: "task_writers";
   user: OffboardingReviewPerson;
   running: boolean;
+  generateAllReportsLoading: boolean;
   templatingRunning: boolean;
   templatingPdfLoading: boolean;
   similarityPdfLoading: boolean;
-  reportsZipLoading: boolean;
+  combinedReportsLoading: boolean;
   authenticityRunLabel: string;
   error?: string;
+  onGenerateAllReports: () => void;
   onRunSimilarity: () => void;
   onRunAuthenticity: () => void;
   onRunTemplating: () => void;
@@ -39,7 +56,19 @@ type Props = {
     stats: OffboardingReviewExpertTaskStatsSnapshot,
   ) => void;
   onError: (message: string) => void;
+  onFeedbackFetched?: () => void;
 };
+
+type QaActionsProps = {
+  variant: "qa_feedback";
+  user: OffboardingReviewPerson;
+  error?: string;
+  onFeedbackFetched?: () => void;
+  onQaFeedbackConflictsUpdated?: (analysis: QaFeedbackConflictsAnalysisResponse) => void;
+  onError?: (message: string) => void;
+};
+
+type Props = WriterActionsProps | QaActionsProps;
 
 function MenuSection({ label }: { label: string }) {
   return (
@@ -71,36 +100,36 @@ function MenuItem({
   );
 }
 
-export function OffboardingReviewUserActions({
-  user,
-  running,
-  templatingRunning,
-  templatingPdfLoading,
-  similarityPdfLoading,
-  reportsZipLoading,
-  authenticityRunLabel,
-  error,
-  onRunSimilarity,
-  onRunAuthenticity,
-  onRunTemplating,
-  onOpenSimilarityPdf,
-  onOpenTemplatingPdf,
-  onExportAllReports,
-  onExpertTaskStatsUpdated,
-  onError,
-}: Props) {
+export function OffboardingReviewUserActions(props: Props) {
+  const { user, error } = props;
+  const variant: OffboardingReviewDashboardVariant =
+    props.variant ?? "task_writers";
+  const isQa = variant === "qa_feedback";
+
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const getTasksRef = useRef<OffboardingReviewModalHandle>(null);
+  const getFeedbackRef = useRef<OffboardingReviewFeedbackModalHandle>(null);
+  const qaConflictsRef = useRef<OffboardingReviewQaConflictsModalHandle>(null);
+  const exportFeedbackPdfRef = useRef<OffboardingReviewExportFeedbackPdfHandle>(null);
   const recentTasksRef = useRef<OffboardingReviewRecentTasksModalHandle>(null);
   const exportPdfRef = useRef<OffboardingReviewExportTasksPdfHandle>(null);
 
   const disabled = !user.userId;
-  const canExportAllReports = offboardingUserHasExportableReports({
-    userId: user.userId,
-    promptCount: user.promptCount,
-    results: user.results,
-  });
+  const writerProps = isQa ? null : (props as WriterActionsProps);
+  const canExportAllReports =
+    writerProps != null &&
+    offboardingUserHasExportableReports({
+      userId: user.userId,
+      promptCount: user.promptCount,
+      results: user.results,
+    });
+  const analysisBusy =
+    writerProps != null &&
+    (writerProps.running ||
+      writerProps.generateAllReportsLoading ||
+      writerProps.templatingRunning ||
+      writerProps.similarityPdfLoading);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -115,6 +144,92 @@ export function OffboardingReviewUserActions({
   function closeMenu(): void {
     setMenuOpen(false);
   }
+
+  if (isQa) {
+    return (
+      <div ref={menuRef} className="relative">
+        <button
+          type="button"
+          disabled={disabled}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600 bg-zinc-900/60 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Actions
+          <span className="text-[10px] text-zinc-500" aria-hidden>
+            {menuOpen ? "▴" : "▾"}
+          </span>
+        </button>
+
+        {menuOpen ? (
+          <div
+            role="menu"
+            className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
+          >
+            <MenuSection label="Fleet" />
+            <MenuItem
+              disabled={disabled}
+              onClick={() => {
+                getFeedbackRef.current?.open();
+                closeMenu();
+              }}
+            >
+              Get My Feedback
+            </MenuItem>
+            <MenuItem
+              disabled={disabled}
+              onClick={() => {
+                qaConflictsRef.current?.open();
+                closeMenu();
+              }}
+            >
+              Identify potential conflicts
+            </MenuItem>
+
+            <div className="my-1 border-t border-zinc-800/80" />
+
+            <MenuSection label="Export" />
+            <MenuItem
+              disabled={disabled}
+              onClick={() => {
+                exportFeedbackPdfRef.current?.exportPdf();
+                closeMenu();
+              }}
+            >
+              Export feedback PDF
+            </MenuItem>
+          </div>
+        ) : null}
+
+        {error ? (
+          <p className="mt-1 max-w-[12rem] text-[11px] leading-snug text-rose-200" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <OffboardingReviewGetFeedbackModal
+          ref={getFeedbackRef}
+          user={user}
+          hideTrigger
+          onFetched={props.onFeedbackFetched}
+        />
+        <OffboardingReviewQaConflictsModal
+          ref={qaConflictsRef}
+          user={user}
+          hideTrigger
+          onAnalysisComplete={props.onQaFeedbackConflictsUpdated}
+        />
+        <OffboardingReviewExportFeedbackPdf
+          ref={exportFeedbackPdfRef}
+          user={user}
+          hideTrigger
+          onError={props.onError}
+        />
+      </div>
+    );
+  }
+
+  const writer = writerProps as WriterActionsProps;
 
   return (
     <div ref={menuRef} className="relative">
@@ -172,69 +287,90 @@ export function OffboardingReviewUserActions({
           <MenuItem
             disabled={
               disabled ||
-              similarityPdfLoading ||
+              writer.similarityPdfLoading ||
               user.results.similarity.status !== "completed"
             }
             onClick={() => {
-              onOpenSimilarityPdf();
+              writer.onOpenSimilarityPdf();
               closeMenu();
             }}
           >
-            {similarityPdfLoading ? "Opening similarity PDF…" : "Export similarity PDF"}
+            {writer.similarityPdfLoading
+              ? "Opening similarity PDF…"
+              : "Export similarity PDF"}
           </MenuItem>
           <MenuItem
             disabled={
               disabled ||
-              templatingRunning ||
-              templatingPdfLoading ||
+              writer.templatingRunning ||
+              writer.templatingPdfLoading ||
               user.results.templating.status !== "completed"
             }
             onClick={() => {
-              onOpenTemplatingPdf();
+              writer.onOpenTemplatingPdf();
               closeMenu();
             }}
           >
-            {templatingPdfLoading ? "Opening templating PDF…" : "Export templating PDF"}
+            {writer.templatingPdfLoading
+              ? "Opening templating PDF…"
+              : "Export templating PDF"}
           </MenuItem>
           <MenuItem
-            disabled={disabled || reportsZipLoading || !canExportAllReports}
+            disabled={
+              disabled || writer.combinedReportsLoading || !canExportAllReports
+            }
             onClick={() => {
-              onExportAllReports();
+              writer.onExportAllReports();
               closeMenu();
             }}
           >
-            {reportsZipLoading ? "Building reports zip…" : "Export all reports (.zip)"}
+            {writer.combinedReportsLoading
+              ? "Building combined PDF…"
+              : "Export all reports (combined PDF)"}
           </MenuItem>
 
           <div className="my-1 border-t border-zinc-800/80" />
 
           <MenuSection label="Analysis" />
           <MenuItem
-            disabled={disabled || running}
+            disabled={disabled || analysisBusy}
             onClick={() => {
-              onRunAuthenticity();
+              writer.onGenerateAllReports();
               closeMenu();
             }}
           >
-            {running ? "Starting report…" : authenticityRunLabel}
+            {writer.generateAllReportsLoading
+              ? "Generating all reports…"
+              : "Generate all reports"}
           </MenuItem>
           <MenuItem
-            disabled={disabled || running}
+            disabled={disabled || analysisBusy}
             onClick={() => {
-              onRunSimilarity();
+              writer.onRunAuthenticity();
               closeMenu();
             }}
           >
-            {running ? "Running…" : "Run similarity check"}
+            {writer.running
+              ? "Starting report…"
+              : writer.authenticityRunLabel}
           </MenuItem>
           <MenuItem
-            disabled={disabled || templatingRunning}
+            disabled={disabled || analysisBusy}
             onClick={() => {
-              onRunTemplating();
+              writer.onRunSimilarity();
               closeMenu();
             }}
           >
-            {templatingRunning ? "Checking…" : "Run templating check"}
+            {writer.running ? "Running…" : "Run similarity check"}
+          </MenuItem>
+          <MenuItem
+            disabled={disabled || analysisBusy}
+            onClick={() => {
+              writer.onRunTemplating();
+              closeMenu();
+            }}
+          >
+            {writer.templatingRunning ? "Checking…" : "Run templating check"}
           </MenuItem>
         </div>
       ) : null}
@@ -249,14 +385,14 @@ export function OffboardingReviewUserActions({
         ref={getTasksRef}
         user={user}
         hideTrigger
-        onExpertTaskStatsUpdated={onExpertTaskStatsUpdated}
+        onExpertTaskStatsUpdated={writer.onExpertTaskStatsUpdated}
       />
       <OffboardingReviewRecentTasksModal ref={recentTasksRef} user={user} hideTrigger />
       <OffboardingReviewExportTasksPdf
         ref={exportPdfRef}
         user={user}
         hideTrigger
-        onError={onError}
+        onError={writer.onError}
       />
     </div>
   );

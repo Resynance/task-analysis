@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  countOffboardingReviewUsersByDashboardStatus,
   countOffboardingReviewUsersByWorkflowStatus,
+  filterOffboardingReviewUsersByDashboardStatus,
   filterOffboardingReviewUsersByWorkflowStatus,
   nextOffboardingUserStatusRecord,
   offboardingReviewDashboardHasStatusFilter,
@@ -125,36 +127,42 @@ describe("offboarding review workflow status", () => {
         recheckAtIso: null,
         workflowStatus: "boot",
         latestPromptCreatedAtIso: "2026-03-01T00:00:00.000Z",
+        actionReady24h: false,
         id: "boot-a",
       },
       {
         recheckAtIso: "2099-01-01T00:00:00.000Z",
         workflowStatus: "monitoring",
         latestPromptCreatedAtIso: "2026-02-01T00:00:00.000Z",
+        actionReady24h: false,
         id: "upcoming-recheck",
       },
       {
         recheckAtIso: "2020-01-01T00:00:00.000Z",
         workflowStatus: "monitoring",
         latestPromptCreatedAtIso: "2026-01-01T00:00:00.000Z",
+        actionReady24h: false,
         id: "due-recheck-old",
       },
       {
         recheckAtIso: "2024-06-01T00:00:00.000Z",
         workflowStatus: "monitoring",
         latestPromptCreatedAtIso: "2026-01-15T00:00:00.000Z",
+        actionReady24h: false,
         id: "due-recheck-newer",
       },
       {
         recheckAtIso: null,
         workflowStatus: "pending",
         latestPromptCreatedAtIso: "2026-01-01T00:00:00.000Z",
+        actionReady24h: false,
         id: "pending",
       },
       {
         recheckAtIso: null,
         workflowStatus: "boot",
         latestPromptCreatedAtIso: "2026-04-01T00:00:00.000Z",
+        actionReady24h: false,
         id: "boot-b",
       },
     ]);
@@ -201,24 +209,28 @@ describe("offboarding review workflow status", () => {
           recheckAtIso: null,
           workflowStatus: "pending",
           latestPromptCreatedAtIso: "2026-01-01T00:00:00.000Z",
+          actionReady24h: false,
           id: "older",
         },
         {
           recheckAtIso: "2099-01-01T00:00:00.000Z",
           workflowStatus: "monitoring",
           latestPromptCreatedAtIso: "2026-03-01T00:00:00.000Z",
+          actionReady24h: false,
           id: "newer-recheck",
         },
         {
           recheckAtIso: null,
           workflowStatus: "boot",
           latestPromptCreatedAtIso: "2026-06-01T00:00:00.000Z",
+          actionReady24h: false,
           id: "boot-newest",
         },
         {
           recheckAtIso: null,
           workflowStatus: "pending",
           latestPromptCreatedAtIso: "2026-05-01T00:00:00.000Z",
+          actionReady24h: false,
           id: "newest",
         },
       ],
@@ -230,5 +242,56 @@ describe("offboarding review workflow status", () => {
       "older",
       "boot-newest",
     ]);
+  });
+
+  it("prioritizes action-ready users after past-due rechecks", () => {
+    const sorted = sortOffboardingReviewUsersForDashboard([
+      {
+        recheckAtIso: null,
+        workflowStatus: "pending",
+        latestPromptCreatedAtIso: null,
+        actionReady24h: false,
+        id: "plain-pending",
+      },
+      {
+        recheckAtIso: null,
+        workflowStatus: "thread_created",
+        latestPromptCreatedAtIso: null,
+        actionReady24h: true,
+        id: "action-ready",
+      },
+      {
+        recheckAtIso: "2020-01-01T00:00:00.000Z",
+        workflowStatus: "monitoring",
+        latestPromptCreatedAtIso: null,
+        actionReady24h: false,
+        id: "due-recheck",
+      },
+    ]);
+    expect(sorted.map((u) => u.id)).toEqual([
+      "due-recheck",
+      "action-ready",
+      "plain-pending",
+    ]);
+  });
+
+  it("filters and counts action-ready users", () => {
+    const users = [
+      { workflowStatus: "pending" as const, actionReady24h: true, id: "ready" },
+      { workflowStatus: "thread_created" as const, actionReady24h: false, id: "waiting" },
+      { workflowStatus: "monitoring" as const, actionReady24h: false, id: "monitoring" },
+    ];
+    expect(
+      filterOffboardingReviewUsersByDashboardStatus(users, "action_ready").map((u) => u.id),
+    ).toEqual(["ready"]);
+    expect(
+      countOffboardingReviewUsersByDashboardStatus(users, [
+        "pending",
+        "thread_created",
+        "monitoring",
+      ]),
+    ).toEqual(
+      expect.objectContaining({ all: 3, action_ready: 1, pending: 1, thread_created: 1 }),
+    );
   });
 });

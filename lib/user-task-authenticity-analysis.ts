@@ -759,6 +759,7 @@ function deterministicResults(
       project: task.project,
       environment: task.environment,
       createdAtIso: task.createdAtIso,
+      lifecycleStatus: task.lifecycleStatus ?? null,
       aht: null,
       text: task.text,
       textPreview: textPreview(task.text),
@@ -771,6 +772,12 @@ function deterministicResults(
       llmReviews: [],
     };
   });
+}
+
+export function deterministicAuthenticityResultsFromInputTasks(
+  tasks: UserTaskAuthenticityInputTask[],
+): UserTaskAuthenticityTaskResult[] {
+  return deterministicResults(tasks);
 }
 
 function summarize(tasks: UserTaskAuthenticityTaskResult[]): UserTaskAuthenticityAnalysis["summary"] {
@@ -811,13 +818,22 @@ async function runLlmReview(
   tasks: UserTaskAuthenticityTaskResult[],
   models: string[] | undefined,
   aht: UserTaskAuthenticityAht | null,
+  options?: {
+    cfg?: ResolvedLlmConfig;
+    modelSlots?: number;
+  },
 ): Promise<{
   report: LlmReport;
   modelReports: ModelReport[];
   models: string[];
 }> {
-  const cfg = await resolveLlmConfig(prisma);
-  const modelIds = normalizeReviewModels(models, getChatModel(cfg));
+  const cfg = options?.cfg ?? (await resolveLlmConfig(prisma));
+  const modelSlots = options?.modelSlots ?? 3;
+  const modelIds = normalizeReviewModels(
+    models,
+    getChatModel(cfg),
+    modelSlots,
+  );
   const modelReports: ModelReport[] = [];
 
   for (const [modelIndex, model] of modelIds.entries()) {
@@ -858,15 +874,21 @@ async function runLlmReview(
 function normalizeReviewModels(
   models: string[] | undefined,
   fallbackModel: string,
+  slots = 3,
 ): string[] {
   const normalized = (models ?? [])
     .map((model) => model.trim())
     .filter(Boolean)
-    .slice(0, 3);
-  const reviewModels =
-    normalized.length > 0 ? [...normalized] : [fallbackModel, fallbackModel, fallbackModel];
-  while (reviewModels.length < 3) reviewModels.push(fallbackModel);
-  return reviewModels;
+    .slice(0, slots);
+  if (normalized.length === 0) {
+    return slots === 1
+      ? [fallbackModel]
+      : Array.from({ length: slots }, () => fallbackModel);
+  }
+  if (slots === 1) return [normalized[0]!];
+  const reviewModels = [...normalized];
+  while (reviewModels.length < slots) reviewModels.push(fallbackModel);
+  return reviewModels.slice(0, slots);
 }
 
 async function runSingleModelReview(
@@ -1435,4 +1457,72 @@ export async function analyzeUserTaskAuthenticity(
       llmSummary: llmSummary,
     },
   };
+}
+
+export async function attachAuthenticityLlmReviewToTasks(
+  prisma: PrismaClient,
+  tasks: UserTaskAuthenticityTaskResult[],
+  options: {
+    cfg?: ResolvedLlmConfig;
+    models?: string[];
+    aht?: string | null;
+    modelSlots?: number;
+  } = {},
+): Promise<{
+  tasks: UserTaskAuthenticityTaskResult[];
+  llmError: string | null;
+  llmModel: string | null;
+  llmModels: string[];
+  llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"];
+}> {
+  if (tasks.length === 0) {
+    return {
+      tasks,
+      llmError: null,
+      llmModel: null,
+      llmModels: [],
+      llmSummary: null,
+    };
+  }
+
+  const reviewAht = parseUserTaskAuthenticityAht(options.aht);
+  try {
+    const { report, models, modelReports } = await runLlmReview(
+      prisma,
+      tasks,
+      options.models,
+      reviewAht,
+      {
+        cfg: options.cfg,
+        modelSlots: options.modelSlots ?? 1,
+      },
+    );
+    const byId = new Map(report.tasks.map((task) => [task.id, task] as const));
+    const reviewsById = buildReviewsByTaskId(modelReports);
+    const withLlm = tasks.map((task) => {
+      const llm = byId.get(task.id) ?? null;
+      return {
+        ...task,
+        aht: reviewAht,
+        llm,
+        llmReviews: reviewsById.get(task.id) ?? [],
+        risk: llm?.risk ?? task.risk,
+      };
+    });
+    return {
+      tasks: withLlm,
+      llmError: null,
+      llmModel: models.join(", "),
+      llmModels: models,
+      llmSummary: report.summary,
+    };
+  } catch (error) {
+    return {
+      tasks,
+      llmError: error instanceof Error ? error.message : "LLM review failed",
+      llmModel: null,
+      llmModels: [],
+      llmSummary: null,
+    };
+  }
 }

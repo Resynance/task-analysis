@@ -27,6 +27,9 @@ export const taskRowSchema = z.object({
   project_name: z.string().optional(),
   project_key: z.string().optional(),
   project_id: z.string().optional(),
+  task_scenario_id: z.number().optional(),
+  scenario_title: z.string().optional(),
+  user_story: z.string().optional(),
   eval_task_versions: evalVersionSchema.nullish(),
 });
 
@@ -297,6 +300,9 @@ export function buildExtra(
     project_name: row.project_name ?? null,
     project_key: row.project_key ?? null,
     project_id: row.project_id ?? null,
+    task_scenario_id: row.task_scenario_id ?? null,
+    scenario_title: row.scenario_title ?? null,
+    user_story: row.user_story ?? null,
     eval_task_versions: v
       ? {
           id: v.id,

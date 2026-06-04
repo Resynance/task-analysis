@@ -2,22 +2,13 @@ import {
   loadOffboardingFleetApiConfig,
   toFleetSupabaseConfig,
 } from "@/lib/offboarding-fleet-api-config";
+import { problemCreationTimeSecondsFromMetadata } from "@/lib/fleet-expert-first-draft-aht";
 import { fetchAllEvalTasksForUserWithPrompt } from "@/lib/fleet-user-eval-tasks";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
 import type { FleetExpertTaskStats } from "@/lib/fleet-expert-task-stats";
 import { isProductionTaskLifecycleStatus } from "@/lib/task-lifecycle";
 
-export function problemCreationTimeSecondsFromMetadata(
-  metadata: unknown,
-): number | null {
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    return null;
-  }
-  const value = (metadata as Record<string, unknown>).problem_creation_time;
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : null;
-}
+export { problemCreationTimeSecondsFromMetadata };
 
 function average(values: number[]): number | null {
   if (values.length === 0) return null;

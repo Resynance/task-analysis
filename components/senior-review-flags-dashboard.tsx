@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { offboardingReviewActivePath } from "@/lib/offboarding-review-dashboard-paths";
 import {
   fleetTaskUrl,
   seniorReviewFlagsSummary,
@@ -14,6 +15,8 @@ import {
   type SeniorReviewFlagStatus,
   type SeniorReviewFlagsOffboardingImportSingleResult,
   type SeniorReviewFlagsOffboardingPresence,
+  type SeniorReviewFlagsOffboardingPresenceSlice,
+  type SeniorReviewFlagsOffboardingRoster,
   type SeniorReviewFlagsSnapshot,
 } from "@/lib/senior-review-flags-types";
 
@@ -29,13 +32,22 @@ type RefreshResponse = {
   error?: string;
 };
 
-type WriterImportState =
+type PersonImportState =
   | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "imported"; displayName: string }
-  | { kind: "already_on_dashboard" }
+  | { kind: "loading"; roster: SeniorReviewFlagsOffboardingRoster }
+  | { kind: "imported"; displayName: string; roster: SeniorReviewFlagsOffboardingRoster }
+  | { kind: "already_on_dashboard"; roster: SeniorReviewFlagsOffboardingRoster }
   | { kind: "not_in_users_json" }
   | { kind: "error"; message: string };
+
+type ImportedByRoster = Record<
+  SeniorReviewFlagsOffboardingRoster,
+  Set<string>
+>;
+
+function emptyImportedByRoster(): ImportedByRoster {
+  return { task_writers: new Set(), qa_feedback: new Set() };
+}
 
 const STATUS_TABS: { id: SeniorReviewFlagStatus; label: string }[] = [
   { id: "pending", label: "Pending" },
@@ -63,21 +75,40 @@ function personLabel(person: { fullName: string | null; email: string | null }):
   return person.fullName ?? person.email ?? "—";
 }
 
-function isAuthorOnOffboarding(
-  creator: SeniorReviewFlagPerson,
-  presence: SeniorReviewFlagsOffboardingPresence,
+function isPersonOnOffboardingRoster(
+  person: SeniorReviewFlagPerson,
+  slice: SeniorReviewFlagsOffboardingPresenceSlice,
   importedUserIds: Set<string>,
 ): boolean {
-  const id = creator.id?.trim().toLowerCase();
+  const id = person.id?.trim().toLowerCase();
   if (id) {
     if (importedUserIds.has(id)) return true;
-    if (presence.userIds.some((userId) => userId.toLowerCase() === id)) return true;
+    if (slice.userIds.some((userId) => userId.toLowerCase() === id)) return true;
   }
-  const email = creator.email?.trim().toLowerCase();
-  if (email && presence.emails.some((row) => row.toLowerCase() === email)) {
+  const email = person.email?.trim().toLowerCase();
+  if (email && slice.emails.some((row) => row.toLowerCase() === email)) {
     return true;
   }
   return false;
+}
+
+function isPersonOnAnyOffboardingRoster(
+  person: SeniorReviewFlagPerson,
+  presence: SeniorReviewFlagsOffboardingPresence,
+  importedByRoster: ImportedByRoster,
+): boolean {
+  return (
+    isPersonOnOffboardingRoster(person, presence.task_writers, importedByRoster.task_writers) ||
+    isPersonOnOffboardingRoster(person, presence.qa_feedback, importedByRoster.qa_feedback)
+  );
+}
+
+function importStateKey(
+  person: SeniorReviewFlagPerson,
+  roster: SeniorReviewFlagsOffboardingRoster,
+): string | null {
+  const base = seniorReviewWriterStorageKey(person);
+  return base ? `${roster}:${base}` : null;
 }
 
 export function SeniorReviewFlagsDashboard({
@@ -92,9 +123,10 @@ export function SeniorReviewFlagsDashboard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastSavedPath, setLastSavedPath] = useState<string | null>(null);
-  const [importedUserIds, setImportedUserIds] = useState<Set<string>>(() => new Set());
-  const [writerImportState, setWriterImportState] = useState<
-    Record<string, WriterImportState>
+  const [importedByRoster, setImportedByRoster] =
+    useState<ImportedByRoster>(emptyImportedByRoster);
+  const [personImportState, setPersonImportState] = useState<
+    Record<string, PersonImportState>
   >({});
 
   useEffect(() => {
@@ -137,46 +169,54 @@ export function SeniorReviewFlagsDashboard({
     return base
       .map((flag, index) => ({ flag, index }))
       .sort((a, b) => {
-        const aOn = isAuthorOnOffboarding(
+        const aOn = isPersonOnAnyOffboardingRoster(
           a.flag.task.creator,
           offboardingPresence,
-          importedUserIds,
+          importedByRoster,
         );
-        const bOn = isAuthorOnOffboarding(
+        const bOn = isPersonOnAnyOffboardingRoster(
           b.flag.task.creator,
           offboardingPresence,
-          importedUserIds,
+          importedByRoster,
         );
         if (aOn !== bOn) return aOn ? 1 : -1;
         return a.index - b.index;
       })
       .map(({ flag }) => flag);
-  }, [bucket.flags, reasonFilter, offboardingPresence, importedUserIds]);
+  }, [bucket.flags, reasonFilter, offboardingPresence, importedByRoster]);
 
-  const importWriterToOffboarding = useCallback(
-    async (creator: SeniorReviewFlagPerson) => {
-      const writerKey = seniorReviewWriterStorageKey(creator);
-      if (!writerKey) {
-        setWriterImportState((prev) => ({
+  const importPersonToOffboarding = useCallback(
+    async (
+      person: SeniorReviewFlagPerson,
+      roster: SeniorReviewFlagsOffboardingRoster,
+      roleLabel: string,
+    ) => {
+      const stateKey = importStateKey(person, roster);
+      if (!stateKey) {
+        setPersonImportState((prev) => ({
           ...prev,
-          anonymous: { kind: "error", message: "Author has no Fleet id or email." },
+          [`${roster}:anonymous`]: {
+            kind: "error",
+            message: "No Fleet id or email.",
+          },
         }));
         return;
       }
 
+      const slice = offboardingPresence[roster];
       if (
-        isAuthorOnOffboarding(creator, offboardingPresence, importedUserIds)
+        isPersonOnOffboardingRoster(person, slice, importedByRoster[roster])
       ) {
-        setWriterImportState((prev) => ({
+        setPersonImportState((prev) => ({
           ...prev,
-          [writerKey]: { kind: "already_on_dashboard" },
+          [stateKey]: { kind: "already_on_dashboard", roster },
         }));
         return;
       }
 
-      setWriterImportState((prev) => ({
+      setPersonImportState((prev) => ({
         ...prev,
-        [writerKey]: { kind: "loading" },
+        [stateKey]: { kind: "loading", roster },
       }));
 
       try {
@@ -186,8 +226,10 @@ export function SeniorReviewFlagsDashboard({
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              creatorId: creator.id ?? undefined,
-              email: creator.email ?? undefined,
+              creatorId: person.id ?? undefined,
+              email: person.email ?? undefined,
+              roster,
+              roleLabel,
             }),
           },
         );
@@ -201,68 +243,53 @@ export function SeniorReviewFlagsDashboard({
         }
 
         const { result } = data;
-        if (result.kind === "imported") {
-          setImportedUserIds((prev) => {
-            const next = new Set(prev);
-            next.add(result.row.userId.toLowerCase());
+        if (result.kind === "imported" || result.kind === "already_on_dashboard") {
+          setImportedByRoster((prev) => {
+            const next = { ...prev };
+            next[result.roster] = new Set(prev[result.roster]);
+            next[result.roster].add(result.row.userId.toLowerCase());
             return next;
           });
-          setWriterImportState((prev) => ({
+          setPersonImportState((prev) => ({
             ...prev,
-            [writerKey]: {
-              kind: "imported",
-              displayName: result.row.displayName,
-            },
-          }));
-          return;
-        }
-        if (result.kind === "already_on_dashboard") {
-          setImportedUserIds((prev) => {
-            const next = new Set(prev);
-            next.add(result.row.userId.toLowerCase());
-            return next;
-          });
-          setWriterImportState((prev) => ({
-            ...prev,
-            [writerKey]: { kind: "already_on_dashboard" },
+            [stateKey]:
+              result.kind === "imported"
+                ? {
+                    kind: "imported",
+                    displayName: result.row.displayName,
+                    roster: result.roster,
+                  }
+                : { kind: "already_on_dashboard", roster: result.roster },
           }));
           return;
         }
         if (result.kind === "not_in_users_json") {
-          setWriterImportState((prev) => ({
+          setPersonImportState((prev) => ({
             ...prev,
-            [writerKey]: { kind: "not_in_users_json" },
+            [stateKey]: { kind: "not_in_users_json" },
           }));
           return;
         }
         if (result.kind === "no_creator_identity") {
-          setWriterImportState((prev) => ({
+          setPersonImportState((prev) => ({
             ...prev,
-            [writerKey]: {
+            [stateKey]: {
               kind: "error",
-              message: "Author has no Fleet id or email.",
+              message: "No Fleet id or email.",
             },
           }));
-          return;
         }
-        setWriterImportState((prev) => ({
-          ...prev,
-          [writerKey]: {
-            kind: "error",
-            message: "No flags found for this author.",
-          },
-        }));
       } catch (err) {
-        setWriterImportState((prev) => ({
+        setPersonImportState((prev) => ({
           ...prev,
-          [writerKey]: {
+          [stateKey]: {
             kind: "error",
             message: err instanceof Error ? err.message : "Import failed.",
           },
         }));
       }
     },
-    [importedUserIds, offboardingPresence],
+    [importedByRoster, offboardingPresence],
   );
 
   const refresh = useCallback(async () => {
@@ -422,13 +449,19 @@ export function SeniorReviewFlagsDashboard({
         </div>
       ) : null}
 
+      <p className="max-w-3xl text-xs text-zinc-500">
+        Offboarding rosters: {offboardingPresence.task_writers.userIds.length} task
+        writers · {offboardingPresence.qa_feedback.userIds.length} QA feedback. Task
+        authors: → Writers. Person who filed the flag: → QA.
+      </p>
+
       <FlagsTable
         flags={filteredFlags}
         status={status}
         offboardingPresence={offboardingPresence}
-        importedUserIds={importedUserIds}
-        writerImportState={writerImportState}
-        onImportWriter={importWriterToOffboarding}
+        importedByRoster={importedByRoster}
+        personImportState={personImportState}
+        onImportPerson={importPersonToOffboarding}
         emptyMessage={
           reasonFilter === "all"
             ? `No ${status} QA flags in the current snapshot.`
@@ -439,81 +472,109 @@ export function SeniorReviewFlagsDashboard({
   );
 }
 
-function AuthorImportAction(props: {
-  creator: SeniorReviewFlagPerson;
+function PersonOffboardingImportActions(props: {
+  person: SeniorReviewFlagPerson;
   offboardingPresence: SeniorReviewFlagsOffboardingPresence;
-  importedUserIds: Set<string>;
-  writerImportState: Record<string, WriterImportState>;
-  onImportWriter: (creator: SeniorReviewFlagPerson) => void;
+  importedByRoster: ImportedByRoster;
+  personImportState: Record<string, PersonImportState>;
+  onImportPerson: (
+    person: SeniorReviewFlagPerson,
+    roster: SeniorReviewFlagsOffboardingRoster,
+    roleLabel: string,
+  ) => void;
+  roleLabel: string;
 }) {
-  const writerKey = seniorReviewWriterStorageKey(props.creator);
-  const state = writerKey ? props.writerImportState[writerKey] : undefined;
-
-  if (
-    isAuthorOnOffboarding(
-      props.creator,
-      props.offboardingPresence,
-      props.importedUserIds,
-    ) ||
-    state?.kind === "already_on_dashboard" ||
-    state?.kind === "imported"
-  ) {
-    return (
-      <div className="mt-2 space-y-1 text-xs">
-        <span className="text-emerald-400/90">
-          {state?.kind === "imported" ? "Added to offboarding" : "On offboarding"}
-        </span>
-        <Link
-          href="/special-projects/offboarding-review"
-          className="block text-amber-200/80 hover:underline"
-        >
-          Open dashboard →
-        </Link>
-      </div>
-    );
-  }
-
-  if (state?.kind === "loading") {
-    return <p className="mt-2 text-xs text-zinc-500">Adding…</p>;
-  }
-
-  if (state?.kind === "not_in_users_json") {
-    return (
-      <p className="mt-2 text-xs text-amber-300/80" title="Not in users/users.json">
-        Not in users.json
-      </p>
-    );
-  }
-
-  if (state?.kind === "error") {
-    return (
-      <div className="mt-2 space-y-1">
-        <p className="text-xs text-red-300">{state.message}</p>
-        <button
-          type="button"
-          onClick={() => props.onImportWriter(props.creator)}
-          className="text-xs text-amber-200/80 hover:underline"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  if (!writerKey) {
+  const personKey = seniorReviewWriterStorageKey(props.person);
+  if (!personKey) {
     return (
       <p className="mt-2 text-xs text-zinc-600">No Fleet id or email for import</p>
     );
   }
 
+  const rosters: SeniorReviewFlagsOffboardingRoster[] = ["task_writers", "qa_feedback"];
+
   return (
-    <button
-      type="button"
-      onClick={() => props.onImportWriter(props.creator)}
-      className="mt-2 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:border-amber-700/70 hover:text-amber-100"
-    >
-      → Offboarding
-    </button>
+    <div className="mt-2 space-y-2">
+      {rosters.map((roster) => {
+        const stateKey = `${roster}:${personKey}`;
+        const state = props.personImportState[stateKey];
+        const slice = props.offboardingPresence[roster];
+        const onRoster = isPersonOnOffboardingRoster(
+          props.person,
+          slice,
+          props.importedByRoster[roster],
+        );
+        const label = roster === "task_writers" ? "Writers" : "QA";
+        const href = offboardingReviewActivePath(roster);
+
+        if (
+          onRoster ||
+          state?.kind === "already_on_dashboard" ||
+          state?.kind === "imported"
+        ) {
+          return (
+            <div key={roster} className="space-y-0.5 text-xs">
+              <span className="text-emerald-400/90">
+                {state?.kind === "imported" ? `Added to ${label}` : `On ${label}`}
+              </span>
+              <Link href={href} className="block text-amber-200/80 hover:underline">
+                Open {label} dashboard →
+              </Link>
+            </div>
+          );
+        }
+
+        if (state?.kind === "loading") {
+          return (
+            <p key={roster} className="text-xs text-zinc-500">
+              Adding to {label}…
+            </p>
+          );
+        }
+
+        if (state?.kind === "not_in_users_json") {
+          return (
+            <p
+              key={roster}
+              className="text-xs text-amber-300/80"
+              title="Not in users/users.json"
+            >
+              Not in users.json ({label})
+            </p>
+          );
+        }
+
+        if (state?.kind === "error") {
+          return (
+            <div key={roster} className="space-y-0.5">
+              <p className="text-xs text-red-300">{state.message}</p>
+              <button
+                type="button"
+                onClick={() =>
+                  props.onImportPerson(props.person, roster, props.roleLabel)
+                }
+                className="text-xs text-amber-200/80 hover:underline"
+              >
+                Retry → {label}
+              </button>
+            </div>
+          );
+        }
+
+        return (
+          <button
+            key={roster}
+            type="button"
+            onClick={() =>
+              props.onImportPerson(props.person, roster, props.roleLabel)
+            }
+            className="mr-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:border-amber-700/70 hover:text-amber-100"
+          >
+            → {label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -521,9 +582,13 @@ function FlagsTable(props: {
   flags: SeniorReviewFlagRow[];
   status: SeniorReviewFlagStatus;
   offboardingPresence: SeniorReviewFlagsOffboardingPresence;
-  importedUserIds: Set<string>;
-  writerImportState: Record<string, WriterImportState>;
-  onImportWriter: (creator: SeniorReviewFlagPerson) => void;
+  importedByRoster: ImportedByRoster;
+  personImportState: Record<string, PersonImportState>;
+  onImportPerson: (
+    person: SeniorReviewFlagPerson,
+    roster: SeniorReviewFlagsOffboardingRoster,
+    roleLabel: string,
+  ) => void;
   emptyMessage: string;
 }) {
   const showResolution = props.status !== "pending";
@@ -596,12 +661,13 @@ function FlagsTable(props: {
                 </td>
                 <td className="px-4 py-3 text-zinc-300">
                   {personLabel(flag.task.creator)}
-                  <AuthorImportAction
-                    creator={flag.task.creator}
+                  <PersonOffboardingImportActions
+                    person={flag.task.creator}
                     offboardingPresence={props.offboardingPresence}
-                    importedUserIds={props.importedUserIds}
-                    writerImportState={props.writerImportState}
-                    onImportWriter={props.onImportWriter}
+                    importedByRoster={props.importedByRoster}
+                    personImportState={props.personImportState}
+                    onImportPerson={props.onImportPerson}
+                    roleLabel="flagged task author"
                   />
                 </td>
                 <td className="px-4 py-3 text-zinc-400">
@@ -612,6 +678,14 @@ function FlagsTable(props: {
                 </td>
                 <td className="px-4 py-3 text-zinc-400">
                   {personLabel(flag.flagger)}
+                  <PersonOffboardingImportActions
+                    person={flag.flagger}
+                    offboardingPresence={props.offboardingPresence}
+                    importedByRoster={props.importedByRoster}
+                    personImportState={props.personImportState}
+                    onImportPerson={props.onImportPerson}
+                    roleLabel="QA flagger"
+                  />
                 </td>
                 {showResolution ? (
                   <>

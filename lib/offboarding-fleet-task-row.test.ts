@@ -13,6 +13,9 @@ const fleetTask: FleetUserEvalTaskDetailRow = {
   project_id: "proj-1",
   project_name: "Finance Long Horizon",
   project_key: "finance-lh",
+  taskScenarioId: 18973,
+  scenarioTitle: "Jira Product Discovery — Impact vs Effort",
+  userStory: "As a PM, I want to use Product Discovery.",
   evalVersionId: "ver-1",
   prompt: "Do the thing",
   versionNo: 2,
@@ -21,6 +24,7 @@ const fleetTask: FleetUserEvalTaskDetailRow = {
   taskModality: "computer_use",
   createdBy: "user-abc",
   teamId: "team-1",
+  hasQaFeedback: false,
 };
 
 describe("fleetTaskToImportedPromptRow", () => {
@@ -39,6 +43,9 @@ describe("fleetTaskToImportedPromptRow", () => {
       project_name: "Finance Long Horizon",
       project_key: "finance-lh",
       project_id: "proj-1",
+      task_scenario_id: 18973,
+      scenario_title: "Jira Product Discovery — Impact vs Effort",
+      user_story: "As a PM, I want to use Product Discovery.",
       eval_task_versions: {
         env_key: "harbor",
         prompt: "Do the thing",
@@ -51,6 +58,9 @@ describe("fleetTaskToImportedPromptRow", () => {
       project_name: "Finance Long Horizon",
       project_key: "finance-lh",
       project_id: "proj-1",
+      task_scenario_id: 18973,
+      scenario_title: "Jira Product Discovery — Impact vs Effort",
+      user_story: "As a PM, I want to use Product Discovery.",
       eval_task_versions: {
         env_key: "harbor",
       },

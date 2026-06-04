@@ -1,32 +1,11 @@
 import Link from "next/link";
 import { SeniorReviewFlagsDashboard } from "@/components/senior-review-flags-dashboard";
-import { loadOffboardingReviewDashboard } from "@/lib/offboarding-review";
 import { getSeniorReviewFlagsDashboard } from "@/lib/senior-review-flags";
+import { loadSeniorReviewFlagsOffboardingPresence } from "@/lib/senior-review-flags-offboarding-presence";
 import { seniorReviewFlagsSummary } from "@/lib/senior-review-flags-shared";
-import type { SeniorReviewFlagsOffboardingPresence } from "@/lib/senior-review-flags-types";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
-
-async function loadOffboardingPresenceFromDashboard(): Promise<SeniorReviewFlagsOffboardingPresence> {
-  const dashboard = await loadOffboardingReviewDashboard(prisma);
-  return {
-    userIds: [
-      ...new Set(
-        dashboard.users
-          .map((user) => user.userId?.trim())
-          .filter((id): id is string => Boolean(id)),
-      ),
-    ],
-    emails: [
-      ...new Set(
-        dashboard.users
-          .map((user) => user.csvEmail?.trim().toLowerCase())
-          .filter((email): email is string => Boolean(email)),
-      ),
-    ],
-  };
-}
 
 export default async function SeniorReviewFlagsPage() {
   const snapshot = getSeniorReviewFlagsDashboard();
@@ -58,7 +37,7 @@ export default async function SeniorReviewFlagsPage() {
   }
 
   const summary = seniorReviewFlagsSummary(snapshot);
-  const offboardingPresence = await loadOffboardingPresenceFromDashboard();
+  const offboardingPresence = await loadSeniorReviewFlagsOffboardingPresence(prisma);
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 py-14">
@@ -72,7 +51,8 @@ export default async function SeniorReviewFlagsPage() {
         <p className="mt-3 max-w-3xl text-zinc-400">
           QA flags from Fleet senior review ({summary.pending} pending, {summary.confirmed}{" "}
           confirmed, {summary.dismissed} dismissed). Use Refresh to pull the latest from
-          Fleet with your session cookie.
+          Fleet with your session cookie. Add flagged task authors or QA flaggers to the
+          task-writer or QA-feedback offboarding rosters.
         </p>
         <p className="mt-3 text-sm">
           <Link

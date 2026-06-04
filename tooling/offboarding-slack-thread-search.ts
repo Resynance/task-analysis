@@ -23,7 +23,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const dashboard = await loadOffboardingReviewDashboard(prisma);
+  const dashboard = await loadOffboardingReviewDashboard(prisma, {
+    roster: "task_writers",
+  });
   if (dashboard.users.length === 0) {
     console.error("No offboarding review users loaded.");
     process.exit(1);

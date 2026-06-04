@@ -1,60 +1,49 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import {
-  detectAiWithPangramBatch,
-  pangramAiScorePercent,
-  topPangramWindows,
-  type PangramDetectionResult,
-} from "@/lib/pangram-ai-detection";
-import type { OffboardingPangramAuthenticityTask } from "@/lib/offboarding-review-authenticity-types";
+  OFFBOARDING_AUTHENTICITY_LLM_MODEL,
+  resolveOffboardingAuthenticityLlmConfig,
+} from "@/lib/offboarding-review-authenticity-llm";
+import type { OffboardingAuthenticityTask } from "@/lib/offboarding-review-authenticity-types";
 import { OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS } from "@/lib/offboarding-review-shared";
-import { analyzeUserTaskAuthenticity } from "@/lib/user-task-authenticity-analysis";
-import type { UserTaskAuthenticityTaskResult } from "@/lib/user-task-authenticity-types";
+import {
+  analyzeUserTaskAuthenticity,
+  attachAuthenticityLlmReviewToTasks,
+  deterministicAuthenticityResultsFromInputTasks,
+} from "@/lib/user-task-authenticity-analysis";
+import type { UserTaskAuthenticityAnalysis } from "@/lib/user-task-authenticity-types";
+import { loadQaReviewedAuthenticityInputTasks } from "@/lib/offboarding-review-authenticity-extended-tasks";
 
 export type {
+  OffboardingAuthenticityTask,
   OffboardingPangramAuthenticityTask,
   OffboardingPangramTaskAnalysis,
 } from "@/lib/offboarding-review-authenticity-types";
 
 export {
+  offboardingAuthenticityTaskAiScore,
   offboardingPangramTaskAiScore,
+  summarizeOffboardingAuthenticity,
   summarizeOffboardingPangramAuthenticity,
 } from "@/lib/offboarding-review-authenticity-summary";
 
-export type OffboardingPangramAuthenticityAnalysis = {
+export type OffboardingAuthenticityAnalysis = {
   loadError: string | null;
-  pangramError: string | null;
-  tasks: OffboardingPangramAuthenticityTask[];
+  llmError: string | null;
+  llmModel: string | null;
+  llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"];
+  tasks: OffboardingAuthenticityTask[];
 };
 
-function attachPangramResult(
-  task: UserTaskAuthenticityTaskResult,
-  pangram: PangramDetectionResult,
-): OffboardingPangramAuthenticityTask {
-  const aiScorePercent = pangramAiScorePercent(pangram);
-  return {
-    ...task,
-    pangram: {
-      ...pangram,
-      aiScorePercent,
-      topWindows: topPangramWindows(pangram),
-    },
-  };
-}
+/** @deprecated Alias for older imports. */
+export type OffboardingPangramAuthenticityAnalysis = OffboardingAuthenticityAnalysis;
 
-function firstPangramError(results: PangramDetectionResult[]): string | null {
-  for (const result of results) {
-    if (result.error) return result.error;
-  }
-  return null;
-}
-
-export async function analyzeOffboardingAuthenticityWithPangram(
+export async function analyzeOffboardingAuthenticity(
   prisma: PrismaClient,
   input: {
     userId: string;
     maxTasks?: number;
   },
-): Promise<OffboardingPangramAuthenticityAnalysis> {
+): Promise<OffboardingAuthenticityAnalysis> {
   const analysis = await analyzeUserTaskAuthenticity(prisma, {
     runLlm: false,
     userIds: [input.userId],
@@ -66,36 +55,92 @@ export async function analyzeOffboardingAuthenticityWithPangram(
   if (analysis.loadError || analysis.tasks.length === 0) {
     return {
       loadError: analysis.loadError,
-      pangramError: null,
+      llmError: null,
+      llmModel: null,
+      llmSummary: null,
       tasks: [],
     };
   }
 
-  const pangramResults = await detectAiWithPangramBatch(
-    analysis.tasks.map((task) => task.text),
-  );
-  const pangramError = firstPangramError(pangramResults);
+  let llmError: string | null = null;
+  let llmModel: string | null = null;
+  let llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"] = null;
+  let tasks: OffboardingAuthenticityTask[] = analysis.tasks;
 
-  const tasks = analysis.tasks.map((task, index) =>
-    attachPangramResult(task, pangramResults[index] ?? emptyPangram(index)),
-  );
+  try {
+    const llmCfg = await resolveOffboardingAuthenticityLlmConfig(prisma);
+    const llmResult = await attachAuthenticityLlmReviewToTasks(prisma, analysis.tasks, {
+      cfg: llmCfg,
+      models: [OFFBOARDING_AUTHENTICITY_LLM_MODEL],
+      modelSlots: 1,
+    });
+    llmError = llmResult.llmError;
+    llmModel = llmResult.llmModel;
+    llmSummary = llmResult.llmSummary;
+    tasks = llmResult.tasks;
+  } catch (error) {
+    llmError =
+      error instanceof Error ? error.message : "Failed to configure OpenRouter LLM review";
+  }
 
   return {
     loadError: null,
-    pangramError,
+    llmError,
+    llmModel,
+    llmSummary,
     tasks,
   };
 }
 
-function emptyPangram(index: number): PangramDetectionResult {
+/** @deprecated Use analyzeOffboardingAuthenticity — Pangram disabled. */
+export const analyzeOffboardingAuthenticityWithPangram = analyzeOffboardingAuthenticity;
+
+export async function analyzeOffboardingAuthenticityExtended(
+  prisma: PrismaClient,
+  input: {
+    userId: string;
+    cookie?: string | null;
+    maxTasks?: number;
+  },
+): Promise<OffboardingAuthenticityAnalysis> {
+  const loaded = await loadQaReviewedAuthenticityInputTasks(prisma, input);
+  if (loaded.loadError || loaded.tasks.length === 0) {
+    return {
+      loadError: loaded.loadError,
+      llmError: null,
+      llmModel: null,
+      llmSummary: null,
+      tasks: [],
+    };
+  }
+
+  let llmError: string | null = null;
+  let llmModel: string | null = null;
+  let llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"] = null;
+  let tasks: OffboardingAuthenticityTask[] =
+    deterministicAuthenticityResultsFromInputTasks(loaded.tasks);
+
+  try {
+    const llmCfg = await resolveOffboardingAuthenticityLlmConfig(prisma);
+    const llmResult = await attachAuthenticityLlmReviewToTasks(prisma, tasks, {
+      cfg: llmCfg,
+      models: [OFFBOARDING_AUTHENTICITY_LLM_MODEL],
+      modelSlots: 1,
+    });
+    llmError = llmResult.llmError;
+    llmModel = llmResult.llmModel;
+    llmSummary = llmResult.llmSummary;
+    tasks = llmResult.tasks;
+  } catch (error) {
+    llmError =
+      error instanceof Error ? error.message : "Failed to configure OpenRouter LLM review";
+  }
+
   return {
-    headline: null,
-    predictionShort: null,
-    prediction: null,
-    fractionAi: null,
-    fractionAiAssisted: null,
-    fractionHuman: null,
-    windows: [],
-    error: `Missing Pangram result for task index ${index}.`,
+    loadError: null,
+    llmError,
+    llmModel,
+    llmSummary,
+    tasks,
   };
 }

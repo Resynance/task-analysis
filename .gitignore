@@ -79,13 +79,20 @@ next-env.d.ts
 /projects/**/*.csv
 /projects/**/*.log
 /projects/**/fleet-tasks/
+/projects/**/fleet-feedback/
 /projects/**/snapshot.json
 /projects/**/added-users.json
+/projects/**/qa-added-users.json
 /projects/**/expert-task-stats.json
 /projects/**/user-statuses.json
+/projects/**/qa-user-statuses.json
+/projects/**/user-notes.json
+/projects/**/qa-user-notes.json
+/projects/**/qa-flagged-reviewers.csv
 /projects/**/results.json
 /projects/**/*-reports.json
 /projects/**/recent-tasks-feedback-analysis.json
+/projects/**/qa-feedback-conflicts-analysis.json
 /projects/fleet-graded-assessments/*.json
 /projects/**/slackdump-archive/
 /projects/**/workflow-steps-by-task/
@@ -115,6 +122,10 @@ next-env.d.ts
 /writer-quality-analysis/**
 /ext-fleet-environment-qa/slackdump-archive/**
 /ext-fleet-environment-qa/export/**
+/ext-fleet-environment-qa/nancy-power-*.json
+/ext-fleet-environment-qa/nancy-power-*.pdf
+/ext-fleet-environment-qa/manual-canvas-versions/**
+!/ext-fleet-environment-qa/manual-canvas-versions/README.md
 /channels-*.json
 /.playwright-mcp/
 

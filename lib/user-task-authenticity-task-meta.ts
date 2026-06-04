@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getEffectiveEnvKey } from "@/lib/prompt-scope-fields";
+import { getTaskLifecycleStatusFromExtra } from "@/lib/task-lifecycle";
 import {
   createdAtIsoFromPromptRow,
   projectLabelFromPromptScope,
@@ -34,11 +35,13 @@ export function authenticityMetaFromPromptRow(
   project: string | null;
   environment: string | null;
   createdAtIso: string | null;
+  lifecycleStatus: string | null;
 } {
   return {
     project: projectLabelFromPromptScope(row),
     environment: getEffectiveEnvKey(row),
     createdAtIso: createdAtIsoFromPromptRow(row),
+    lifecycleStatus: getTaskLifecycleStatusFromExtra(row.extra),
   };
 }
 
@@ -71,6 +74,7 @@ export function enrichAuthenticityTaskResultsFromPromptRows(
       project: meta.project ?? task.project,
       environment: meta.environment ?? task.environment,
       createdAtIso: meta.createdAtIso ?? task.createdAtIso,
+      lifecycleStatus: task.lifecycleStatus ?? meta.lifecycleStatus,
     };
   });
 }
