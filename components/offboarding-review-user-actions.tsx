@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   OffboardingReviewExportFeedbackPdf,
@@ -18,10 +19,6 @@ import {
   type OffboardingReviewQaConflictsModalHandle,
 } from "@/components/offboarding-review-qa-conflicts-modal";
 import {
-  OffboardingReviewGetTasksModal,
-  type OffboardingReviewModalHandle,
-} from "@/components/offboarding-review-get-tasks-modal";
-import {
   OffboardingReviewRecentTasksModal,
   type OffboardingReviewRecentTasksModalHandle,
 } from "@/components/offboarding-review-recent-tasks-modal";
@@ -32,22 +29,30 @@ import {
   type OffboardingReviewPerson,
 } from "@/lib/offboarding-review-shared";
 import type { QaFeedbackConflictsAnalysisResponse } from "@/lib/offboarding-qa-feedback-conflicts-types";
+import type { OffboardingReviewProvidedFeedbackSnapshot } from "@/lib/offboarding-review-shared";
 
 type WriterActionsProps = {
   variant?: "task_writers";
   user: OffboardingReviewPerson;
   running: boolean;
+  pangramWriterRunning: boolean;
   generateAllReportsLoading: boolean;
   templatingRunning: boolean;
   templatingPdfLoading: boolean;
   similarityPdfLoading: boolean;
   combinedReportsLoading: boolean;
   authenticityRunLabel: string;
+  pangramWriterAuthenticityRunLabel: string;
   error?: string;
-  onGenerateAllReports: () => void;
+  onGenerateAllReports: () => void | Promise<void>;
   onRunSimilarity: () => void;
   onRunAuthenticity: () => void;
+  onRunPangramWriterAuthenticity: () => void;
   onRunTemplating: () => void;
+  onRunFeedbackFollowThrough: () => void;
+  onOpenFeedbackFollowThroughPdf: () => void;
+  feedbackFollowThroughRunning: boolean;
+  feedbackFollowThroughPdfLoading: boolean;
   onOpenSimilarityPdf: () => void;
   onOpenTemplatingPdf: () => void;
   onExportAllReports: () => void;
@@ -56,14 +61,14 @@ type WriterActionsProps = {
     stats: OffboardingReviewExpertTaskStatsSnapshot,
   ) => void;
   onError: (message: string) => void;
-  onFeedbackFetched?: () => void;
+  onFeedbackFetched?: (snapshot: OffboardingReviewProvidedFeedbackSnapshot) => void;
 };
 
 type QaActionsProps = {
   variant: "qa_feedback";
   user: OffboardingReviewPerson;
   error?: string;
-  onFeedbackFetched?: () => void;
+  onFeedbackFetched?: (snapshot: OffboardingReviewProvidedFeedbackSnapshot) => void;
   onQaFeedbackConflictsUpdated?: (analysis: QaFeedbackConflictsAnalysisResponse) => void;
   onError?: (message: string) => void;
 };
@@ -107,8 +112,12 @@ export function OffboardingReviewUserActions(props: Props) {
   const isQa = variant === "qa_feedback";
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [getTasksPhase, setGetTasksPhase] = useState<"tasks" | "reports" | null>(
+    null,
+  );
+  const getTasksBusy = getTasksPhase !== null;
+  const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
-  const getTasksRef = useRef<OffboardingReviewModalHandle>(null);
   const getFeedbackRef = useRef<OffboardingReviewFeedbackModalHandle>(null);
   const qaConflictsRef = useRef<OffboardingReviewQaConflictsModalHandle>(null);
   const exportFeedbackPdfRef = useRef<OffboardingReviewExportFeedbackPdfHandle>(null);
@@ -123,13 +132,16 @@ export function OffboardingReviewUserActions(props: Props) {
       userId: user.userId,
       promptCount: user.promptCount,
       results: user.results,
+      feedbackFollowThrough: user.feedbackFollowThrough,
     });
   const analysisBusy =
     writerProps != null &&
     (writerProps.running ||
+      writerProps.pangramWriterRunning ||
       writerProps.generateAllReportsLoading ||
       writerProps.templatingRunning ||
-      writerProps.similarityPdfLoading);
+      writerProps.similarityPdfLoading ||
+      writerProps.feedbackFollowThroughRunning);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -143,6 +155,53 @@ export function OffboardingReviewUserActions(props: Props) {
 
   function closeMenu(): void {
     setMenuOpen(false);
+  }
+
+  async function runGetMyTasks(): Promise<void> {
+    if (!user.userId || getTasksBusy || !writerProps) return;
+    if (writerProps.generateAllReportsLoading) return;
+
+    closeMenu();
+    setGetTasksPhase("tasks");
+    writerProps.onError("");
+
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/fetch-tasks",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: user.userId,
+            displayName: user.matchedDisplayName ?? user.csvName,
+            email: user.csvEmail,
+          }),
+        },
+      );
+      const data = (await res.json()) as {
+        ingest?: { message?: string };
+        expertTaskStats?: OffboardingReviewExpertTaskStatsSnapshot | null;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Request failed (${res.status})`);
+      }
+      if (data.expertTaskStats && user.userId) {
+        writerProps.onExpertTaskStatsUpdated?.(user.userId, data.expertTaskStats);
+      }
+      router.refresh();
+
+      setGetTasksPhase("reports");
+      await writerProps.onGenerateAllReports();
+    } catch (fetchError) {
+      writerProps.onError(
+        fetchError instanceof Error
+          ? fetchError.message
+          : "Failed to retrieve tasks and generate reports",
+      );
+    } finally {
+      setGetTasksPhase(null);
+    }
   }
 
   if (isQa) {
@@ -235,13 +294,17 @@ export function OffboardingReviewUserActions(props: Props) {
     <div ref={menuRef} className="relative">
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled || getTasksBusy || writer.generateAllReportsLoading}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((open) => !open)}
         className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600 bg-zinc-900/60 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        Actions
+        {getTasksPhase === "tasks"
+          ? "Retrieving tasks…"
+          : getTasksPhase === "reports" || writer.generateAllReportsLoading
+            ? "Generating reports…"
+            : "Actions"}
         <span className="text-[10px] text-zinc-500" aria-hidden>
           {menuOpen ? "▴" : "▾"}
         </span>
@@ -254,13 +317,18 @@ export function OffboardingReviewUserActions(props: Props) {
         >
           <MenuSection label="Fleet" />
           <MenuItem
-            disabled={disabled}
+            disabled={
+              disabled || getTasksBusy || writer.generateAllReportsLoading
+            }
             onClick={() => {
-              getTasksRef.current?.open();
-              closeMenu();
+              void runGetMyTasks();
             }}
           >
-            Get My Tasks
+            {getTasksPhase === "tasks"
+              ? "Retrieving tasks…"
+              : getTasksPhase === "reports"
+                ? "Generating reports…"
+                : "Get My Tasks"}
           </MenuItem>
           <MenuItem
             disabled={disabled}
@@ -317,6 +385,21 @@ export function OffboardingReviewUserActions(props: Props) {
           </MenuItem>
           <MenuItem
             disabled={
+              disabled ||
+              writer.feedbackFollowThroughPdfLoading ||
+              user.feedbackFollowThrough.status !== "completed"
+            }
+            onClick={() => {
+              writer.onOpenFeedbackFollowThroughPdf();
+              closeMenu();
+            }}
+          >
+            {writer.feedbackFollowThroughPdfLoading
+              ? "Opening feedback follow-through PDF…"
+              : "Export feedback follow-through PDF"}
+          </MenuItem>
+          <MenuItem
+            disabled={
               disabled || writer.combinedReportsLoading || !canExportAllReports
             }
             onClick={() => {
@@ -357,6 +440,17 @@ export function OffboardingReviewUserActions(props: Props) {
           <MenuItem
             disabled={disabled || analysisBusy}
             onClick={() => {
+              writer.onRunPangramWriterAuthenticity();
+              closeMenu();
+            }}
+          >
+            {writer.pangramWriterRunning
+              ? "Starting Pangram report…"
+              : writer.pangramWriterAuthenticityRunLabel}
+          </MenuItem>
+          <MenuItem
+            disabled={disabled || analysisBusy}
+            onClick={() => {
               writer.onRunSimilarity();
               closeMenu();
             }}
@@ -372,6 +466,17 @@ export function OffboardingReviewUserActions(props: Props) {
           >
             {writer.templatingRunning ? "Checking…" : "Run templating check"}
           </MenuItem>
+          <MenuItem
+            disabled={disabled || analysisBusy}
+            onClick={() => {
+              writer.onRunFeedbackFollowThrough();
+              closeMenu();
+            }}
+          >
+            {writer.feedbackFollowThroughRunning
+              ? "Running feedback follow-through…"
+              : "Run feedback follow-through"}
+          </MenuItem>
         </div>
       ) : null}
 
@@ -381,12 +486,6 @@ export function OffboardingReviewUserActions(props: Props) {
         </p>
       ) : null}
 
-      <OffboardingReviewGetTasksModal
-        ref={getTasksRef}
-        user={user}
-        hideTrigger
-        onExpertTaskStatsUpdated={writer.onExpertTaskStatsUpdated}
-      />
       <OffboardingReviewRecentTasksModal ref={recentTasksRef} user={user} hideTrigger />
       <OffboardingReviewExportTasksPdf
         ref={exportPdfRef}

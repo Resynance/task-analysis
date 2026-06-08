@@ -1,22 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { FleetSessionStatusBanner } from "@/components/fleet-session-status-banner";
 import { offboardingReviewActivePath } from "@/lib/offboarding-review-dashboard-paths";
 import {
   fleetTaskUrl,
+  collectSeniorReviewFlagWriters,
   seniorReviewFlagsSummary,
   seniorReviewWriterStorageKey,
 } from "@/lib/senior-review-flags-shared";
 import {
-  SENIOR_REVIEW_FLEET_COOKIE_STORAGE_KEY,
   type SeniorReviewFlagPerson,
   type SeniorReviewFlagRow,
   type SeniorReviewFlagStatus,
+  type SeniorReviewFlagsOffboardingImportResult,
   type SeniorReviewFlagsOffboardingImportSingleResult,
   type SeniorReviewFlagsOffboardingPresence,
   type SeniorReviewFlagsOffboardingPresenceSlice,
   type SeniorReviewFlagsOffboardingRoster,
+  type SeniorReviewFlagsOffboardingTasksFetch,
   type SeniorReviewFlagsSnapshot,
 } from "@/lib/senior-review-flags-types";
 
@@ -35,10 +38,40 @@ type RefreshResponse = {
 type PersonImportState =
   | { kind: "idle" }
   | { kind: "loading"; roster: SeniorReviewFlagsOffboardingRoster }
-  | { kind: "imported"; displayName: string; roster: SeniorReviewFlagsOffboardingRoster }
+  | {
+      kind: "imported";
+      displayName: string;
+      roster: SeniorReviewFlagsOffboardingRoster;
+      tasksFetch?: SeniorReviewFlagsOffboardingTasksFetch | null;
+    }
   | { kind: "already_on_dashboard"; roster: SeniorReviewFlagsOffboardingRoster }
   | { kind: "not_in_users_json" }
   | { kind: "error"; message: string };
+
+type BulkImportState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "done"; result: SeniorReviewFlagsOffboardingImportResult }
+  | { kind: "error"; message: string };
+
+const BULK_IMPORT_STATUSES: SeniorReviewFlagStatus[] = ["pending"];
+
+function formatTasksFetchSummary(
+  tasksFetch: SeniorReviewFlagsOffboardingTasksFetch | null | undefined,
+): string | null {
+  if (!tasksFetch) return null;
+  if (!tasksFetch.ok) {
+    return `Tasks not fetched: ${tasksFetch.error}`;
+  }
+  const parts = [tasksFetch.ingestMessage];
+  if (tasksFetch.missingCount > 0) {
+    parts.push(`${tasksFetch.missingCount} missing locally`);
+  }
+  if (tasksFetch.expertTaskStatsError) {
+    parts.push("profile stats unavailable");
+  }
+  return parts.join(" · ");
+}
 
 type ImportedByRoster = Record<
   SeniorReviewFlagsOffboardingRoster,
@@ -118,8 +151,6 @@ export function SeniorReviewFlagsDashboard({
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [status, setStatus] = useState<SeniorReviewFlagStatus>("pending");
   const [reasonFilter, setReasonFilter] = useState<string>("all");
-  const [cookie, setCookie] = useState("");
-  const [showCookie, setShowCookie] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastSavedPath, setLastSavedPath] = useState<string | null>(null);
@@ -128,21 +159,32 @@ export function SeniorReviewFlagsDashboard({
   const [personImportState, setPersonImportState] = useState<
     Record<string, PersonImportState>
   >({});
-
-  useEffect(() => {
-    const stored =
-      sessionStorage.getItem(SENIOR_REVIEW_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
-    if (stored) setCookie(stored);
-  }, []);
-
-  useEffect(() => {
-    const trimmed = cookie.trim();
-    if (trimmed) {
-      sessionStorage.setItem(SENIOR_REVIEW_FLEET_COOKIE_STORAGE_KEY, trimmed);
-    }
-  }, [cookie]);
+  const [bulkImportState, setBulkImportState] = useState<BulkImportState>({
+    kind: "idle",
+  });
 
   const summary = useMemo(() => seniorReviewFlagsSummary(snapshot), [snapshot]);
+
+  const aiFlaggedWriters = useMemo(
+    () =>
+      collectSeniorReviewFlagWriters(snapshot, BULK_IMPORT_STATUSES, {
+        reasons: ["ai_generated"],
+      }),
+    [snapshot],
+  );
+
+  const aiWritersEligibleForImport = useMemo(
+    () =>
+      aiFlaggedWriters.filter(
+        (writer) =>
+          !isPersonOnOffboardingRoster(
+            { id: writer.creatorId, email: writer.email },
+            offboardingPresence.task_writers,
+            importedByRoster.task_writers,
+          ),
+      ),
+    [aiFlaggedWriters, offboardingPresence.task_writers, importedByRoster.task_writers],
+  );
 
   const bucket = snapshot[status];
 
@@ -258,6 +300,7 @@ export function SeniorReviewFlagsDashboard({
                     kind: "imported",
                     displayName: result.row.displayName,
                     roster: result.roster,
+                    tasksFetch: result.tasksFetch ?? null,
                   }
                 : { kind: "already_on_dashboard", roster: result.roster },
           }));
@@ -292,20 +335,55 @@ export function SeniorReviewFlagsDashboard({
     [importedByRoster, offboardingPresence],
   );
 
-  const refresh = useCallback(async () => {
-    const trimmed = cookie.trim();
-    if (!trimmed) {
-      setError("Paste your fleetai.com session cookie first.");
-      setShowCookie(true);
-      return;
+  const importAllAiFlaggedWriters = useCallback(async () => {
+    setBulkImportState({ kind: "loading" });
+    try {
+      const res = await fetch(
+        "/api/special-projects/senior-review-flags/import-offboarding/bulk",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            roster: "task_writers",
+            reasons: ["ai_generated"],
+            statuses: BULK_IMPORT_STATUSES,
+          }),
+        },
+      );
+      const data = (await res.json()) as {
+        result?: SeniorReviewFlagsOffboardingImportResult;
+        error?: string;
+      };
+      if (!res.ok || !data.result) {
+        throw new Error(data.error ?? "Bulk import failed.");
+      }
+
+      setImportedByRoster((prev) => {
+        const next = { ...prev };
+        next.task_writers = new Set(prev.task_writers);
+        for (const row of [
+          ...data.result!.imported,
+          ...data.result!.alreadyOnDashboard,
+        ]) {
+          next.task_writers.add(row.userId.toLowerCase());
+        }
+        return next;
+      });
+      setBulkImportState({ kind: "done", result: data.result });
+    } catch (err) {
+      setBulkImportState({
+        kind: "error",
+        message: err instanceof Error ? err.message : "Bulk import failed.",
+      });
     }
+  }, []);
+
+  const refresh = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const res = await fetch("/api/special-projects/senior-review-flags/refresh", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cookie: trimmed }),
       });
       const data = (await res.json()) as RefreshResponse;
       if (!res.ok) {
@@ -321,10 +399,11 @@ export function SeniorReviewFlagsDashboard({
     } finally {
       setLoading(false);
     }
-  }, [cookie]);
+  }, []);
 
   return (
     <div className="flex flex-col gap-6">
+      <FleetSessionStatusBanner />
       <section className="rounded-2xl border border-zinc-800/90 bg-zinc-950/50 p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -334,7 +413,8 @@ export function SeniorReviewFlagsDashboard({
             <p className="mt-1 max-w-2xl text-sm text-zinc-500">
               Loads QA flags from Fleet&apos;s{" "}
               <code className="text-zinc-400">/api/task-flags</code> for all configured
-              teams. Paste an updated session cookie when yours expires.
+              teams using the server session saved via{" "}
+              <code className="text-zinc-400">npm run fleet:login</code>.
             </p>
             <p className="mt-2 text-xs text-zinc-600">
               Last loaded: {formatWhen(snapshot.fetchedAtIso)}
@@ -351,13 +431,6 @@ export function SeniorReviewFlagsDashboard({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowCookie((v) => !v)}
-              className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:border-zinc-500"
-            >
-              {showCookie ? "Hide cookie" : "Cookie"}
-            </button>
-            <button
-              type="button"
               onClick={() => void refresh()}
               disabled={loading}
               className="rounded-lg bg-amber-600/90 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-amber-500 disabled:opacity-50"
@@ -367,25 +440,71 @@ export function SeniorReviewFlagsDashboard({
           </div>
         </div>
 
-        {showCookie ? (
-          <label className="mt-4 block">
-            <span className="text-xs uppercase tracking-wide text-zinc-500">
-              fleetai.com Cookie header
-            </span>
-            <textarea
-              value={cookie}
-              onChange={(e) => setCookie(e.target.value)}
-              rows={3}
-              spellCheck={false}
-              placeholder="Paste the full Cookie value from DevTools → Network → any fleetai.com request"
-              className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-900/80 px-3 py-2 font-mono text-xs text-zinc-200"
-            />
-          </label>
-        ) : null}
-
         {error ? (
           <p className="mt-3 text-sm text-red-300" role="alert">
             {error}
+          </p>
+        ) : null}
+      </section>
+
+      <section className="rounded-2xl border border-zinc-800/90 bg-zinc-950/50 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              Bulk import to offboarding
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-zinc-500">
+              Import every flagged task author with a pending{" "}
+              <span className="text-zinc-400">AI generated</span> flag onto the
+              Writers offboarding dashboard.
+            </p>
+            <p className="mt-2 text-xs text-zinc-600">
+              {aiFlaggedWriters.length} AI-flagged author
+              {aiFlaggedWriters.length === 1 ? "" : "s"} in snapshot ·{" "}
+              {aiWritersEligibleForImport.length} not yet on Writers
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={offboardingReviewActivePath("task_writers")}
+              className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
+            >
+              Open Writers dashboard
+            </Link>
+            <button
+              type="button"
+              onClick={() => void importAllAiFlaggedWriters()}
+              disabled={
+                bulkImportState.kind === "loading" ||
+                aiWritersEligibleForImport.length === 0
+              }
+              className="rounded-lg bg-emerald-700/90 px-4 py-2 text-sm font-medium text-zinc-50 hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {bulkImportState.kind === "loading"
+                ? "Importing…"
+                : `Import ${aiWritersEligibleForImport.length} AI-flagged writer${
+                    aiWritersEligibleForImport.length === 1 ? "" : "s"
+                  }`}
+            </button>
+          </div>
+        </div>
+
+        {bulkImportState.kind === "done" ? (
+          <p className="mt-3 text-sm text-emerald-300/90">
+            Imported {bulkImportState.result.imported.length}
+            {bulkImportState.result.imported.length === 1 ? " writer" : " writers"}
+            {bulkImportState.result.alreadyOnDashboard.length > 0
+              ? ` · ${bulkImportState.result.alreadyOnDashboard.length} already on Writers`
+              : ""}
+            {bulkImportState.result.skipped.length > 0
+              ? ` · ${bulkImportState.result.skipped.length} skipped (not in users.json or no Fleet id)`
+              : ""}
+          </p>
+        ) : null}
+
+        {bulkImportState.kind === "error" ? (
+          <p className="mt-3 text-sm text-red-300" role="alert">
+            {bulkImportState.message}
           </p>
         ) : null}
       </section>
@@ -512,11 +631,28 @@ function PersonOffboardingImportActions(props: {
           state?.kind === "already_on_dashboard" ||
           state?.kind === "imported"
         ) {
+          const tasksSummary =
+            state?.kind === "imported" && roster === "task_writers"
+              ? formatTasksFetchSummary(state.tasksFetch)
+              : null;
           return (
             <div key={roster} className="space-y-0.5 text-xs">
               <span className="text-emerald-400/90">
                 {state?.kind === "imported" ? `Added to ${label}` : `On ${label}`}
               </span>
+              {tasksSummary ? (
+                <p
+                  className={
+                    state?.kind === "imported" &&
+                    state.tasksFetch &&
+                    !state.tasksFetch.ok
+                      ? "text-amber-300/80"
+                      : "text-zinc-500"
+                  }
+                >
+                  {tasksSummary}
+                </p>
+              ) : null}
               <Link href={href} className="block text-amber-200/80 hover:underline">
                 Open {label} dashboard →
               </Link>
@@ -527,7 +663,8 @@ function PersonOffboardingImportActions(props: {
         if (state?.kind === "loading") {
           return (
             <p key={roster} className="text-xs text-zinc-500">
-              Adding to {label}…
+              Adding to {label}
+              {roster === "task_writers" ? " and fetching tasks" : ""}…
             </p>
           );
         }

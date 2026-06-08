@@ -17,6 +17,9 @@ export type ResolvedLlmConfig = {
   provider: LlmProviderId;
   openrouterBaseUrl: string;
   openrouterModel: string;
+  /** OpenRouter provider slugs to prefer (e.g. parasail/fp8). Env-only; not stored in SQLite. */
+  openrouterProviderOrder: string[];
+  openrouterProviderAllowFallbacks: boolean;
   /** Effective key: DB override if set, otherwise env. */
   openrouterApiKey: string | null;
   lmstudioBaseUrl: string;
@@ -153,6 +156,8 @@ export async function resolveLlmConfig(
     provider,
     openrouterBaseUrl: pick(row.openrouterBaseUrl, env.openrouterBaseUrl),
     openrouterModel: pick(row.openrouterModel, env.openrouterModel),
+    openrouterProviderOrder: env.openrouterProviderOrder,
+    openrouterProviderAllowFallbacks: env.openrouterProviderAllowFallbacks,
     openrouterApiKey: effectiveOpenrouterKey,
     lmstudioBaseUrl: pick(row.lmstudioBaseUrl, env.lmstudioBaseUrl),
     lmstudioModel: pick(row.lmstudioModel, env.lmstudioModel),

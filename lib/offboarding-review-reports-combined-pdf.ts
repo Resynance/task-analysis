@@ -1,5 +1,7 @@
 /** Client-safe: merge offboarding HTML reports into one printable document. */
 
+import { fleetTaskUrl } from "@/lib/senior-review-flags-shared";
+
 export type OffboardingCombinedReportSection = {
   filename: string;
   label: string;
@@ -11,13 +13,17 @@ export type OffboardingCombinedReportsHtmlInput = {
   userId: string;
   email: string | null;
   displayName: string | null;
+  flagReason?: string | null;
+  flaggedTaskIds?: string[];
   sections: OffboardingCombinedReportSection[];
 };
 
 const REPORT_ENTRY_LABELS: Record<string, string> = {
   "authenticity-report.html": "Authenticity report",
+  "pangram-writer-authenticity-report.html": "Pangram authenticity report (task writers)",
   "similarity-report.html": "Similarity analysis",
   "templating-report.html": "Templating analysis",
+  "feedback-follow-through-report.html": "Revision feedback follow-through",
   "tasks.html": "Tasks export",
   "recent-tasks.html": "Recent production tasks",
 };
@@ -107,6 +113,15 @@ const COMBINED_PRINT_STYLES = `
   .meta { color: #52525b; font-size: 9.5pt; margin-bottom: 14pt; }
   .combined-cover { margin-bottom: 24pt; page-break-after: always; }
   .combined-cover ol { margin-top: 8pt; }
+  .combined-flag-context {
+    border: 1px solid #e4e4e7;
+    border-radius: 8px;
+    margin-top: 14pt;
+    padding: 10pt 12pt;
+  }
+  .combined-flag-context ul { margin-top: 6pt; }
+  .combined-flag-context li { margin: 3pt 0; }
+  .combined-flag-context a { color: #18181b; text-decoration: none; }
   .combined-report-section { page-break-before: always; }
   .combined-section-banner {
     border-bottom: 2px solid #d4d4d8;
@@ -135,6 +150,18 @@ const COMBINED_PRINT_STYLES = `
   }
 `;
 
+function renderFlaggedTasksList(taskIds: string[]): string {
+  if (taskIds.length === 0) return "";
+  const items = taskIds
+    .map((taskId) => {
+      const href = fleetTaskUrl(taskId, taskId);
+      return `<li><a href="${escapeHtml(href)}"><code>${escapeHtml(taskId)}</code></a></li>`;
+    })
+    .join("\n");
+  return `<h3>Included flagged tasks (${taskIds.length})</h3>
+    <ul>${items}</ul>`;
+}
+
 export function buildOffboardingCombinedReportsHtml(
   input: OffboardingCombinedReportsHtmlInput,
 ): string {
@@ -143,6 +170,17 @@ export function buildOffboardingCombinedReportsHtml(
     input.email?.trim() ||
     input.userId;
   const generatedText = formatGeneratedAt(input.generatedAtIso);
+  const flagReason = input.flagReason?.trim() || null;
+  const flaggedTaskIds = (input.flaggedTaskIds ?? [])
+    .map((taskId) => taskId.trim())
+    .filter(Boolean);
+  const flagContextBlock =
+    flagReason || flaggedTaskIds.length > 0
+      ? `<div class="combined-flag-context">
+    ${flagReason ? `<h3>Flag reason</h3><p>${escapeHtml(flagReason)}</p>` : ""}
+    ${renderFlaggedTasksList(flaggedTaskIds)}
+  </div>`
+      : "";
   const mergedStyles: string[] = [];
   const sectionHtml: string[] = [];
 
@@ -179,6 +217,7 @@ export function buildOffboardingCombinedReportsHtml(
     <h1>Offboarding review — combined reports</h1>
     <p class="meta">${escapeHtml(subject)} · user_id: ${escapeHtml(input.userId)}${input.email ? ` · ${escapeHtml(input.email)}` : ""}</p>
     <p class="meta">Generated: ${escapeHtml(generatedText)} · ${input.sections.length} report section${input.sections.length === 1 ? "" : "s"}</p>
+    ${flagContextBlock}
     <h2>Included reports</h2>
     <ol>${tocItems}</ol>
   </section>

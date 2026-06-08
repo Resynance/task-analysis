@@ -9,6 +9,30 @@ import {
 } from "@/lib/lmstudio-context";
 import { assertAsciiHttpHeaderValue } from "@/lib/llm-api-key";
 import { recordOpenRouterAuditLog } from "@/lib/openrouter-audit-log";
+import { buildOpenRouterProviderRouting } from "@/lib/openrouter-routing";
+
+type OpenRouterChatCompletionParams =
+  OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
+    provider?: {
+      order?: string[];
+      allow_fallbacks?: boolean;
+    };
+  };
+
+function withOpenRouterProviderRouting(
+  cfg: ResolvedLlmConfig,
+  params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
+): OpenRouterChatCompletionParams {
+  const routing = buildOpenRouterProviderRouting({
+    openrouterProviderOrder: cfg.openrouterProviderOrder,
+    openrouterProviderAllowFallbacks: cfg.openrouterProviderAllowFallbacks,
+  });
+  if (!routing) return params;
+  return {
+    ...params,
+    provider: routing,
+  };
+}
 
 function asciiHeaderValue(value: string, fallback: string): string {
   const trimmed = value.trim();
@@ -169,7 +193,11 @@ export async function chatCompletionCreateAudited(
   const completion =
     cfg.provider === "lmstudio"
       ? await lmStudioChatCompletion(cfg, auditSource, params)
-      : await createLlmClient(cfg).chat.completions.create(params);
+      : cfg.provider === "openrouter"
+        ? await createLlmClient(cfg).chat.completions.create(
+            withOpenRouterProviderRouting(cfg, params),
+          )
+        : await createLlmClient(cfg).chat.completions.create(params);
   if (cfg.provider === "openrouter") {
     await recordOpenRouterAuditLog({ source: auditSource, completion });
   }

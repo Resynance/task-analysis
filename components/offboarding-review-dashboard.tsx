@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   downloadOffboardingAuthenticityPdf,
@@ -18,9 +17,15 @@ import {
 } from "@/lib/offboarding-qa-feedback-conflicts-pdf";
 import { offboardingQaFeedbackConflictsSnapshotFromAnalysis } from "@/lib/offboarding-qa-feedback-conflicts-snapshot";
 import type { QaFeedbackConflictsAnalysisResponse } from "@/lib/offboarding-qa-feedback-conflicts-types";
+import { offboardingReviewFlagContextFromPerson } from "@/lib/offboarding-review-flag-context";
 import { downloadOffboardingCombinedReportsPdf } from "@/lib/offboarding-review-reports-combined-pdf";
+import {
+  downloadOffboardingFeedbackFollowThroughPdf,
+  type OffboardingFeedbackFollowThroughPdfInput,
+} from "@/lib/offboarding-feedback-follow-through-pdf";
 import { downloadOffboardingTemplatingPdf } from "@/lib/offboarding-review-templating-pdf";
 import type { OffboardingTemplatingPdfInput } from "@/lib/offboarding-review-templating-pdf";
+import { FleetSessionStatusBanner } from "@/components/fleet-session-status-banner";
 import { OffboardingReviewAddUser } from "@/components/offboarding-review-add-user";
 import { OffboardingReviewEditNotesModal } from "@/components/offboarding-review-edit-notes-modal";
 import { OffboardingReviewNotesPreview } from "@/components/offboarding-review-notes-preview";
@@ -29,7 +34,6 @@ import { OffboardingReviewScaledTableShell } from "@/components/offboarding-revi
 import { OffboardingReviewSlackControls } from "@/components/offboarding-review-slack-controls";
 import { OffboardingReviewStatusSelect } from "@/components/offboarding-review-status-select";
 import { OffboardingReviewUserActions } from "@/components/offboarding-review-user-actions";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import { parseOffboardingFetchJson } from "@/lib/offboarding-review-fetch";
 import {
   offboardingReviewActivePath,
@@ -41,14 +45,18 @@ import {
   formatFirstDraftAhtBucketLine,
   overallFirstDraftAhtSeconds,
 } from "@/lib/fleet-expert-first-draft-aht";
+import { feedbackFollowThroughSummaryText } from "@/lib/offboarding-review-feedback-follow-through-snapshot";
+import type { OffboardingReviewFeedbackFollowThroughSnapshot } from "@/lib/offboarding-review-shared";
 import {
   filterOffboardingReviewUsers,
   formatAvgCreationTimePerTask,
   offboardingPersonDedupeKey,
   offboardingPrimaryAuthenticitySnapshot,
+  personFlaggedForIgnoringFeedback,
   type OffboardingReviewDashboardVariant,
   type OffboardingReviewExpertTaskStatsSnapshot,
   type OffboardingReviewPerson,
+  type OffboardingReviewProvidedFeedbackSnapshot,
   type OffboardingReviewQaFeedbackConflictsSnapshot,
   type OffboardingReviewResultSnapshot,
   type OffboardingReviewSlackThreadSnapshot,
@@ -74,6 +82,45 @@ import {
   type OffboardingReviewDashboardStatusFilter,
   type OffboardingReviewWorkflowStatus,
 } from "@/lib/offboarding-review-workflow-status";
+
+function offboardingAuthenticityReportBody(user: OffboardingReviewPerson) {
+  return {
+    userId: user.userId,
+    email: user.csvEmail,
+    ...(user.relevantTaskIds.length > 0
+      ? { relevantTaskIds: user.relevantTaskIds }
+      : {}),
+  };
+}
+
+function offboardingFeedbackFollowThroughReportBody(user: OffboardingReviewPerson) {
+  return {
+    userId: user.userId,
+    email: user.csvEmail,
+    displayName: user.matchedDisplayName ?? user.csvName ?? user.userId,
+    ...(user.relevantTaskIds.length > 0
+      ? { relevantTaskIds: user.relevantTaskIds }
+      : {}),
+  };
+}
+
+function offboardingUsersServerSyncKey(users: OffboardingReviewPerson[]): string {
+  return users
+    .map((user) =>
+      [
+        user.id,
+        user.notes ?? "",
+        user.workflowStatus,
+        user.relevantTaskIds.join(","),
+        user.providedFeedback?.fetchedAtIso ?? "",
+        user.feedbackFollowThrough.status,
+        user.feedbackFollowThrough.checkedAtIso ?? "",
+        user.results.authenticity.status,
+        user.results.pangramWriterAuthenticity?.status ?? "",
+      ].join(":"),
+    )
+    .join("|");
+}
 
 const DASHBOARD_SORT_OPTIONS: Array<{
   value: OffboardingReviewDashboardSort;
@@ -124,6 +171,24 @@ function authenticityText(snapshot: OffboardingReviewResultSnapshot): string {
 function authenticityRunLabel(snapshot: OffboardingReviewResultSnapshot): string {
   const status = offboardingPrimaryAuthenticitySnapshot(snapshot).status;
   return status === "not_run" ? "Run authenticity report" : "Re-run authenticity report";
+}
+
+function pangramWriterAuthenticityText(
+  snapshot: OffboardingReviewResultSnapshot,
+): string {
+  const a = snapshot.pangramWriterAuthenticity;
+  if (a.status === "not_run") return "Not run";
+  if (a.status === "failed") return `Failed${a.error ? `: ${a.error}` : ""}`;
+  return `${a.highRiskCount}/${a.taskCount} high-risk (max ${a.maxAiScore ?? "-"})`;
+}
+
+function pangramWriterAuthenticityRunLabel(
+  snapshot: OffboardingReviewResultSnapshot,
+): string {
+  const status = snapshot.pangramWriterAuthenticity.status;
+  return status === "not_run"
+    ? "Run Pangram authenticity report"
+    : "Re-run Pangram authenticity report";
 }
 
 function similarityText(snapshot: OffboardingReviewResultSnapshot): string {
@@ -247,7 +312,6 @@ export function OffboardingReviewDashboard({
   allExistingUserIds,
   dashboardCounts,
 }: Props) {
-  const router = useRouter();
   const isTaskWriters = dashboardVariant === "task_writers";
   const activePath = offboardingReviewActivePath(dashboardVariant);
   const bootPath = offboardingReviewBootPath(dashboardVariant);
@@ -257,10 +321,14 @@ export function OffboardingReviewDashboard({
     dashboardVariant === "qa_feedback" ? "Task writers" : "QA feedback";
 
   const [users, setUsers] = useState(initialUsers);
+  const initialUsersSyncKey = useMemo(
+    () => offboardingUsersServerSyncKey(initialUsers),
+    [initialUsers],
+  );
 
   useEffect(() => {
     setUsers(initialUsers);
-  }, [initialUsers]);
+  }, [initialUsersSyncKey, initialUsers]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] =
     useState<OffboardingReviewDashboardStatusFilter>("all");
@@ -287,6 +355,8 @@ export function OffboardingReviewDashboard({
   const [combinedReportsLoadingUserIds, setCombinedReportsLoadingUserIds] = useState<
     Record<string, boolean>
   >({});
+  const [feedbackFollowThroughPdfLoadingUserIds, setFeedbackFollowThroughPdfLoadingUserIds] =
+    useState<Record<string, boolean>>({});
   const [pdfLoadingUserIds, setPdfLoadingUserIds] = useState<Record<string, boolean>>({});
   const [conflictsPdfLoadingUserIds, setConflictsPdfLoadingUserIds] = useState<
     Record<string, boolean>
@@ -297,15 +367,38 @@ export function OffboardingReviewDashboard({
   const [runningAuthenticityUserIds, setRunningAuthenticityUserIds] = useState<
     Record<string, boolean>
   >({});
+  const [runningPangramWriterAuthenticityUserIds, setRunningPangramWriterAuthenticityUserIds] =
+    useState<Record<string, boolean>>({});
+  const [pangramWriterPdfLoadingUserIds, setPangramWriterPdfLoadingUserIds] = useState<
+    Record<string, boolean>
+  >({});
   const [generateAllReportsLoadingUserIds, setGenerateAllReportsLoadingUserIds] =
     useState<Record<string, boolean>>({});
+  const [runningFeedbackFollowThroughUserIds, setRunningFeedbackFollowThroughUserIds] =
+    useState<Record<string, boolean>>({});
+  const [filterIgnoresFeedbackOnly, setFilterIgnoresFeedbackOnly] = useState(false);
   const [errorByUserId, setErrorByUserId] = useState<Record<string, string>>({});
   const [notesEditUser, setNotesEditUser] = useState<OffboardingReviewPerson | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pangramPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const feedbackFollowThroughPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const usersRef = useRef(users);
   usersRef.current = users;
   const runningAuthenticityUserIdsRef = useRef(runningAuthenticityUserIds);
   runningAuthenticityUserIdsRef.current = runningAuthenticityUserIds;
+  const runningPangramWriterAuthenticityUserIdsRef = useRef(
+    runningPangramWriterAuthenticityUserIds,
+  );
+  runningPangramWriterAuthenticityUserIdsRef.current =
+    runningPangramWriterAuthenticityUserIds;
+  const runningFeedbackFollowThroughUserIdsRef = useRef(
+    runningFeedbackFollowThroughUserIds,
+  );
+  runningFeedbackFollowThroughUserIdsRef.current = runningFeedbackFollowThroughUserIds;
+  const authenticityIdlePollCountsRef = useRef<Record<string, number>>({});
+  const pangramIdlePollCountsRef = useRef<Record<string, number>>({});
 
   const statusFilterOptions = useMemo(
     () => offboardingReviewStatusesForDashboardMode(dashboardMode),
@@ -325,17 +418,25 @@ export function OffboardingReviewDashboard({
     [enrichedUsers, statusFilterOptions],
   );
 
+  const ignoresFeedbackFlaggedCount = useMemo(
+    () => enrichedUsers.filter((user) => personFlaggedForIgnoringFeedback(user)).length,
+    [enrichedUsers],
+  );
+
   const visibleUsers = useMemo((): EnrichedOffboardingReviewUser[] => {
     const byStatus = filterOffboardingReviewUsersByDashboardStatus(
       enrichedUsers,
       statusFilter,
     );
+    const byIgnoresFeedback = filterIgnoresFeedbackOnly
+      ? byStatus.filter((user) => personFlaggedForIgnoringFeedback(user))
+      : byStatus;
     const filtered = filterOffboardingReviewUsers(
-      byStatus,
+      byIgnoresFeedback,
       searchQuery,
     ) as EnrichedOffboardingReviewUser[];
     return sortOffboardingReviewUsersForDashboard(filtered, sortMode);
-  }, [enrichedUsers, searchQuery, sortMode, statusFilter]);
+  }, [enrichedUsers, filterIgnoresFeedbackOnly, searchQuery, sortMode, statusFilter]);
 
   const existingUserIds = allExistingUserIds;
 
@@ -393,6 +494,17 @@ export function OffboardingReviewDashboard({
   function handleNotesSaved(rowId: string, notes: string | null): void {
     setUsers((prev) =>
       prev.map((row) => (row.id === rowId ? { ...row, notes } : row)),
+    );
+  }
+
+  function handleFeedbackFetched(
+    user: OffboardingReviewPerson,
+    snapshot: OffboardingReviewProvidedFeedbackSnapshot,
+  ): void {
+    setUsers((prev) =>
+      prev.map((row) =>
+        row.id === user.id ? { ...row, providedFeedback: snapshot } : row,
+      ),
     );
   }
 
@@ -585,44 +697,88 @@ export function OffboardingReviewDashboard({
     }
   }
 
+  const clearAuthenticityJobPoll = useCallback((rowId: string) => {
+    delete authenticityIdlePollCountsRef.current[rowId];
+    setRunningAuthenticityUserIds((prev) => {
+      if (!prev[rowId]) return prev;
+      const next = { ...prev };
+      delete next[rowId];
+      return next;
+    });
+    setRunningUserIds((prev) => ({ ...prev, [rowId]: false }));
+  }, []);
+
   const syncAuthenticityJobStatus = useCallback(async () => {
     const running = runningAuthenticityUserIdsRef.current;
-    const activeUsers = usersRef.current.filter((u) => running[u.id] && u.userId);
-    if (activeUsers.length === 0) return;
+    const runningRowIds = Object.keys(running).filter((rowId) => running[rowId]);
+    if (runningRowIds.length === 0) return;
+
     await Promise.all(
-      activeUsers.map(async (user) => {
-        const params = new URLSearchParams({ userId: user.userId! });
+      runningRowIds.map(async (rowId) => {
+        const user = usersRef.current.find((row) => row.id === rowId);
+        if (!user?.userId) {
+          clearAuthenticityJobPoll(rowId);
+          return;
+        }
+
+        const params = new URLSearchParams({ userId: user.userId });
         if (user.csvEmail) params.set("email", user.csvEmail);
         const res = await fetch(
           `/api/special-projects/offboarding-review/authenticity-report?${params.toString()}`,
           { method: "GET", cache: "no-store" },
         );
-        if (!res.ok) return;
-        const data = (await parseOffboardingFetchJson(res)) as {
-          job: { status?: string; error?: string } | null;
-        };
-        const status = data.job?.status;
-        if (status !== "running") {
-          setRunningAuthenticityUserIds((prev) => {
-            if (!prev[user.id]) return prev;
-            const next = { ...prev };
-            delete next[user.id];
-            return next;
-          });
-          setRunningUserIds((prev) => ({ ...prev, [user.id]: false }));
-          if (status === "failed" && data.job?.error) {
-            setErrorByUserId((prev) => ({ ...prev, [user.id]: data.job!.error! }));
+
+        let jobStatus: string | undefined;
+        let jobError: string | undefined;
+        if (res.ok) {
+          const data = (await parseOffboardingFetchJson(res)) as {
+            job: { status?: string; error?: string | null } | null;
+          };
+          jobStatus = data.job?.status;
+          jobError = data.job?.error ?? undefined;
+        }
+
+        const snapshot = await refreshUserResults(user);
+        const auth = offboardingPrimaryAuthenticitySnapshot(snapshot ?? user.results);
+
+        let resolvedStatus = jobStatus;
+        let resolvedError = jobError;
+        if (jobStatus === "running") {
+          if (auth.status === "completed") {
+            resolvedStatus = "succeeded";
+          } else if (auth.status === "failed") {
+            resolvedStatus = "failed";
+            resolvedError = auth.error ?? resolvedError;
+          } else {
+            return;
           }
-          const snapshot = await refreshUserResults(user);
-          if (snapshot) {
-            setUsers((prev) =>
-              prev.map((row) => (row.id === user.id ? { ...row, results: snapshot } : row)),
-            );
-          }
+        } else if (jobStatus === "succeeded" || jobStatus === "failed") {
+          // Terminal in-memory job state.
+        } else if (auth.status === "completed") {
+          resolvedStatus = "succeeded";
+        } else if (auth.status === "failed") {
+          resolvedStatus = "failed";
+          resolvedError = auth.error ?? resolvedError;
+        } else {
+          const idleCount = (authenticityIdlePollCountsRef.current[rowId] ?? 0) + 1;
+          authenticityIdlePollCountsRef.current[rowId] = idleCount;
+          if (idleCount < 30) return;
+          resolvedStatus = "failed";
+          resolvedError = "Timed out waiting for authenticity report.";
+        }
+
+        clearAuthenticityJobPoll(rowId);
+        if (resolvedStatus === "failed" && resolvedError) {
+          setErrorByUserId((prev) => ({ ...prev, [rowId]: resolvedError! }));
+        }
+        if (snapshot) {
+          setUsers((prev) =>
+            prev.map((row) => (row.id === rowId ? { ...row, results: snapshot } : row)),
+          );
         }
       }),
     );
-  }, []);
+  }, [clearAuthenticityJobPoll]);
 
   useEffect(() => {
     const hasRunning = Object.keys(runningAuthenticityUserIds).length > 0;
@@ -642,7 +798,179 @@ export function OffboardingReviewDashboard({
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     };
-  }, [runningAuthenticityUserIds, syncAuthenticityJobStatus]);
+  }, [runningAuthenticityUserIds]);
+
+  const clearPangramWriterAuthenticityJobPoll = useCallback((rowId: string) => {
+    delete pangramIdlePollCountsRef.current[rowId];
+    setRunningPangramWriterAuthenticityUserIds((prev) => {
+      if (!prev[rowId]) return prev;
+      const next = { ...prev };
+      delete next[rowId];
+      return next;
+    });
+  }, []);
+
+  const syncPangramWriterAuthenticityJobStatus = useCallback(async () => {
+    const running = runningPangramWriterAuthenticityUserIdsRef.current;
+    const runningRowIds = Object.keys(running).filter((rowId) => running[rowId]);
+    if (runningRowIds.length === 0) return;
+
+    await Promise.all(
+      runningRowIds.map(async (rowId) => {
+        const user = usersRef.current.find((row) => row.id === rowId);
+        if (!user?.userId) {
+          clearPangramWriterAuthenticityJobPoll(rowId);
+          return;
+        }
+
+        const params = new URLSearchParams({ userId: user.userId });
+        if (user.csvEmail) params.set("email", user.csvEmail);
+        const res = await fetch(
+          `/api/special-projects/offboarding-review/pangram-writer-authenticity-report?${params.toString()}`,
+          { method: "GET", cache: "no-store" },
+        );
+
+        let jobStatus: string | undefined;
+        let jobError: string | undefined;
+        if (res.ok) {
+          const data = (await parseOffboardingFetchJson(res)) as {
+            job: { status?: string; error?: string | null } | null;
+          };
+          jobStatus = data.job?.status;
+          jobError = data.job?.error ?? undefined;
+        }
+
+        const snapshot = await refreshUserResults(user);
+        const pangram = snapshot?.pangramWriterAuthenticity ?? user.results.pangramWriterAuthenticity;
+
+        let resolvedStatus = jobStatus;
+        let resolvedError = jobError;
+        if (jobStatus === "running") {
+          if (pangram.status === "completed") {
+            resolvedStatus = "succeeded";
+          } else if (pangram.status === "failed") {
+            resolvedStatus = "failed";
+            resolvedError = pangram.error ?? resolvedError;
+          } else {
+            return;
+          }
+        } else if (jobStatus === "succeeded" || jobStatus === "failed") {
+          // Terminal in-memory job state.
+        } else if (pangram.status === "completed") {
+          resolvedStatus = "succeeded";
+        } else if (pangram.status === "failed") {
+          resolvedStatus = "failed";
+          resolvedError = pangram.error ?? resolvedError;
+        } else {
+          const idleCount = (pangramIdlePollCountsRef.current[rowId] ?? 0) + 1;
+          pangramIdlePollCountsRef.current[rowId] = idleCount;
+          if (idleCount < 30) return;
+          resolvedStatus = "failed";
+          resolvedError = "Timed out waiting for Pangram authenticity report.";
+        }
+
+        clearPangramWriterAuthenticityJobPoll(rowId);
+        if (resolvedStatus === "failed" && resolvedError) {
+          setErrorByUserId((prev) => ({ ...prev, [rowId]: resolvedError! }));
+        }
+        if (snapshot) {
+          setUsers((prev) =>
+            prev.map((row) => (row.id === rowId ? { ...row, results: snapshot } : row)),
+          );
+        }
+      }),
+    );
+  }, [clearPangramWriterAuthenticityJobPoll]);
+
+  useEffect(() => {
+    const hasRunning = Object.keys(runningPangramWriterAuthenticityUserIds).length > 0;
+    if (!hasRunning) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      await syncPangramWriterAuthenticityJobStatus();
+      if (
+        cancelled ||
+        Object.keys(runningPangramWriterAuthenticityUserIdsRef.current).length === 0
+      ) {
+        return;
+      }
+      pangramPollTimerRef.current = setTimeout(tick, 1800);
+    };
+    pangramPollTimerRef.current = setTimeout(tick, 1800);
+    return () => {
+      cancelled = true;
+      if (pangramPollTimerRef.current) clearTimeout(pangramPollTimerRef.current);
+      pangramPollTimerRef.current = null;
+    };
+  }, [runningPangramWriterAuthenticityUserIds]);
+
+  const syncFeedbackFollowThroughJobStatus = useCallback(async () => {
+    const running = runningFeedbackFollowThroughUserIdsRef.current;
+    const activeUsers = usersRef.current.filter((u) => running[u.id] && u.userId);
+    if (activeUsers.length === 0) return;
+    await Promise.all(
+      activeUsers.map(async (user) => {
+        const params = new URLSearchParams({ userId: user.userId! });
+        if (user.csvEmail) params.set("email", user.csvEmail);
+        const res = await fetch(
+          `/api/special-projects/offboarding-review/feedback-follow-through-report?${params.toString()}`,
+          { method: "GET", cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const data = (await parseOffboardingFetchJson(res)) as {
+          job: { status?: string; error?: string } | null;
+          snapshot?: OffboardingReviewFeedbackFollowThroughSnapshot;
+        };
+        const status = data.job?.status;
+        if (status !== "running") {
+          setRunningFeedbackFollowThroughUserIds((prev) => {
+            if (!prev[user.id]) return prev;
+            const next = { ...prev };
+            delete next[user.id];
+            return next;
+          });
+          if (status === "failed" && data.job?.error) {
+            setErrorByUserId((prev) => ({ ...prev, [user.id]: data.job!.error! }));
+          }
+          if (data.snapshot) {
+            setUsers((prev) =>
+              prev.map((row) =>
+                row.id === user.id
+                  ? { ...row, feedbackFollowThrough: data.snapshot! }
+                  : row,
+              ),
+            );
+          }
+        }
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    const hasRunning = Object.keys(runningFeedbackFollowThroughUserIds).length > 0;
+    if (!hasRunning) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      await syncFeedbackFollowThroughJobStatus();
+      if (
+        cancelled ||
+        Object.keys(runningFeedbackFollowThroughUserIdsRef.current).length === 0
+      ) {
+        return;
+      }
+      feedbackFollowThroughPollTimerRef.current = setTimeout(tick, 1800);
+    };
+    feedbackFollowThroughPollTimerRef.current = setTimeout(tick, 1800);
+    return () => {
+      cancelled = true;
+      if (feedbackFollowThroughPollTimerRef.current) {
+        clearTimeout(feedbackFollowThroughPollTimerRef.current);
+      }
+      feedbackFollowThroughPollTimerRef.current = null;
+    };
+  }, [runningFeedbackFollowThroughUserIds, syncFeedbackFollowThroughJobStatus]);
 
   async function openAuthenticityPdf(user: OffboardingReviewPerson): Promise<void> {
     if (!user.userId) return;
@@ -679,6 +1007,37 @@ export function OffboardingReviewDashboard({
     }
   }
 
+  async function openPangramWriterAuthenticityPdf(user: OffboardingReviewPerson): Promise<void> {
+    if (!user.userId) return;
+    if (user.results.pangramWriterAuthenticity.status !== "completed") return;
+    setPangramWriterPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    try {
+      const params = new URLSearchParams({ userId: user.userId });
+      if (user.csvEmail) params.set("email", user.csvEmail);
+      const res = await fetch(
+        `/api/special-projects/offboarding-review/pangram-writer-authenticity-pdf?${params.toString()}`,
+        { cache: "no-store" },
+      );
+      const data = (await parseOffboardingFetchJson(res)) as {
+        report?: OffboardingAuthenticityPdfInput;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        throw new Error(data.error ?? `Request failed (${res.status})`);
+      }
+      downloadOffboardingAuthenticityPdf(data.report);
+    } catch (error) {
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error ? error.message : "Failed to open Pangram authenticity PDF",
+      }));
+    } finally {
+      setPangramWriterPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
+    }
+  }
+
   function handleQaFeedbackConflictsUpdated(
     rowId: string,
     analysis: QaFeedbackConflictsAnalysisResponse,
@@ -701,8 +1060,6 @@ export function OffboardingReviewDashboard({
     setConflictsPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
     setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
       const res = await fetch(
         "/api/special-projects/offboarding-review/qa-feedback-conflicts-pdf",
         {
@@ -712,7 +1069,6 @@ export function OffboardingReviewDashboard({
             userId: user.userId,
             email: user.csvEmail,
             displayName: user.matchedDisplayName ?? user.csvName,
-            cookie: cookie || undefined,
           }),
           cache: "no-store",
         },
@@ -736,17 +1092,99 @@ export function OffboardingReviewDashboard({
     }
   }
 
-  async function startQaConflictsReport(user: OffboardingReviewPerson): Promise<void> {
+  async function waitForFeedbackFollowThroughJobComplete(
+    user: OffboardingReviewPerson,
+    pollMs = 2000,
+  ): Promise<{
+    status: string;
+    error?: string;
+    snapshot?: OffboardingReviewFeedbackFollowThroughSnapshot;
+  }> {
+    while (true) {
+      const params = new URLSearchParams({ userId: user.userId! });
+      if (user.csvEmail) params.set("email", user.csvEmail);
+      const res = await fetch(
+        `/api/special-projects/offboarding-review/feedback-follow-through-report?${params.toString()}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+        continue;
+      }
+      const data = (await parseOffboardingFetchJson(res)) as {
+        job: { status?: string; error?: string | null } | null;
+        snapshot?: OffboardingReviewFeedbackFollowThroughSnapshot;
+      };
+      const status = data.job?.status;
+      if (!status || status === "idle") {
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+        continue;
+      }
+      if (status !== "running") {
+        return {
+          status,
+          error: data.job?.error ?? undefined,
+          snapshot: data.snapshot,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
+  async function startFeedbackFollowThroughReport(
+    user: OffboardingReviewPerson,
+  ): Promise<void> {
     if (!user.userId) return;
-    const cookie =
-      sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
-    if (!cookie) {
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    setRunningFeedbackFollowThroughUserIds((prev) => ({ ...prev, [user.id]: true }));
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/feedback-follow-through-report",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(offboardingFeedbackFollowThroughReportBody(user)),
+        },
+      );
+      const json = (await parseOffboardingFetchJson(res)) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+    } catch (error) {
+      setRunningFeedbackFollowThroughUserIds((prev) => {
+        const next = { ...prev };
+        delete next[user.id];
+        return next;
+      });
+      setUsers((prev) =>
+        prev.map((row) =>
+          row.id === user.id
+            ? {
+                ...row,
+                feedbackFollowThrough: {
+                  ...row.feedbackFollowThrough,
+                  status: "failed",
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Failed to start feedback follow-through report",
+                },
+              }
+            : row,
+        ),
+      );
       setErrorByUserId((prev) => ({
         ...prev,
-        [user.id]: "Paste your fleetai.com session cookie first (Fleet modal or conflicts modal).",
+        [user.id]:
+          error instanceof Error
+            ? error.message
+            : "Failed to start feedback follow-through report",
       }));
-      return;
     }
+  }
+
+  async function startQaConflictsReport(user: OffboardingReviewPerson): Promise<void> {
+    if (!user.userId) return;
 
     setRunningConflictsUserIds((prev) => ({ ...prev, [user.id]: true }));
     setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
@@ -758,7 +1196,6 @@ export function OffboardingReviewDashboard({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName,
             email: user.csvEmail,
@@ -837,13 +1274,57 @@ export function OffboardingReviewDashboard({
     );
   }
 
+  async function openFeedbackFollowThroughPdf(
+    user: OffboardingReviewPerson,
+  ): Promise<void> {
+    if (!user.userId) return;
+    if (user.feedbackFollowThrough.status !== "completed") return;
+    setFeedbackFollowThroughPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/feedback-follow-through-pdf",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: user.userId,
+            email: user.csvEmail,
+            displayName: user.matchedDisplayName ?? user.csvName,
+            ...(user.relevantTaskIds.length > 0
+              ? { relevantTaskIds: user.relevantTaskIds }
+              : {}),
+          }),
+          cache: "no-store",
+        },
+      );
+      const data = (await parseOffboardingFetchJson(res)) as {
+        report?: OffboardingFeedbackFollowThroughPdfInput;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        throw new Error(data.error ?? `Request failed (${res.status})`);
+      }
+      downloadOffboardingFeedbackFollowThroughPdf(data.report);
+    } catch (error) {
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error
+            ? error.message
+            : "Failed to open feedback follow-through PDF",
+      }));
+    } finally {
+      setFeedbackFollowThroughPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
+    }
+  }
+
   async function exportAllReportsCombined(user: OffboardingReviewPerson): Promise<void> {
     if (!user.userId) return;
     setCombinedReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
     setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
+      const flagContext = offboardingReviewFlagContextFromPerson(user);
       const res = await fetch(
         "/api/special-projects/offboarding-review/reports-combined-pdf",
         {
@@ -853,7 +1334,9 @@ export function OffboardingReviewDashboard({
             userId: user.userId,
             email: user.csvEmail ?? null,
             displayName: user.matchedDisplayName ?? user.csvName ?? null,
-            cookie: cookie || undefined,
+            flagReason: flagContext.reason,
+            flaggedTaskIds: flagContext.flaggedTaskIds,
+            relevantTaskIds: user.relevantTaskIds,
           }),
           cache: "no-store",
         },
@@ -948,34 +1431,57 @@ export function OffboardingReviewDashboard({
   async function waitForAuthenticityJobComplete(
     user: OffboardingReviewPerson,
     pollMs = 2000,
+    maxAttempts = 180,
   ): Promise<{ status: string; error?: string }> {
-    while (true) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const params = new URLSearchParams({ userId: user.userId! });
       if (user.csvEmail) params.set("email", user.csvEmail);
       const res = await fetch(
         `/api/special-projects/offboarding-review/authenticity-report?${params.toString()}`,
         { cache: "no-store" },
       );
-      if (!res.ok) {
-        await new Promise((resolve) => setTimeout(resolve, pollMs));
-        continue;
+
+      if (res.ok) {
+        const data = (await parseOffboardingFetchJson(res)) as {
+          job: { status?: string; error?: string | null } | null;
+        };
+        const status = data.job?.status;
+        if (status === "succeeded" || status === "failed") {
+          return { status, error: data.job?.error ?? undefined };
+        }
+        if (status === "running") {
+          const snapshot = await refreshUserResults(user);
+          const auth = offboardingPrimaryAuthenticitySnapshot(snapshot ?? user.results);
+          if (auth.status === "completed") {
+            return { status: "succeeded" };
+          }
+          if (auth.status === "failed") {
+            return { status: "failed", error: auth.error ?? undefined };
+          }
+          await new Promise((resolve) => setTimeout(resolve, pollMs));
+          continue;
+        }
       }
-      const data = (await parseOffboardingFetchJson(res)) as {
-        job: { status?: string; error?: string | null } | null;
-      };
-      const status = data.job?.status;
-      if (!status || status === "idle") {
-        await new Promise((resolve) => setTimeout(resolve, pollMs));
-        continue;
+
+      const snapshot = await refreshUserResults(user);
+      const auth = offboardingPrimaryAuthenticitySnapshot(snapshot ?? user.results);
+      if (auth.status === "completed") {
+        return { status: "succeeded" };
       }
-      if (status !== "running") {
-        return { status, error: data.job?.error ?? undefined };
+      if (auth.status === "failed") {
+        return { status: "failed", error: auth.error ?? undefined };
       }
+
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
+
+    return {
+      status: "failed",
+      error: "Timed out waiting for authenticity report.",
+    };
   }
 
-  async function runAllMissingAuthenticityReports(): Promise<void> {
+  async function runBulkGenerateAllReports(): Promise<void> {
     const queue = usersNeedingAuthenticityReport;
     if (queue.length === 0) return;
 
@@ -992,68 +1498,16 @@ export function OffboardingReviewDashboard({
         total: queue.length,
         userName: label,
       });
-      setRunningUserIds((prev) => ({ ...prev, [user.id]: true }));
-      setRunningAuthenticityUserIds((prev) => ({ ...prev, [user.id]: true }));
-      setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
 
-      try {
-        const cookie =
-          sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
-        const res = await fetch(
-          "/api/special-projects/offboarding-review/authenticity-report",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              userId: user.userId,
-              email: user.csvEmail,
-              cookie: cookie || undefined,
-            }),
-          },
-        );
-        const json = (await parseOffboardingFetchJson(res)) as { error?: string };
-        if (!res.ok) {
-          throw new Error(json.error ?? `Request failed (${res.status})`);
-        }
-
-        const outcome = await waitForAuthenticityJobComplete(user);
-        if (outcome.status === "failed") {
-          failed += 1;
-          if (outcome.error) {
-            setErrorByUserId((prev) => ({ ...prev, [user.id]: outcome.error! }));
-          }
-        }
-
-        const snapshot = await refreshUserResults(user);
-        if (snapshot) {
-          setUsers((prev) =>
-            prev.map((row) => (row.id === user.id ? { ...row, results: snapshot } : row)),
-          );
-        }
-      } catch (error) {
-        failed += 1;
-        setErrorByUserId((prev) => ({
-          ...prev,
-          [user.id]:
-            error instanceof Error
-              ? error.message
-              : "Failed to run authenticity report",
-        }));
-      } finally {
-        setRunningUserIds((prev) => ({ ...prev, [user.id]: false }));
-        setRunningAuthenticityUserIds((prev) => {
-          const next = { ...prev };
-          delete next[user.id];
-          return next;
-        });
-      }
+      const outcome = await generateAllReports(user);
+      if (!outcome.ok) failed += 1;
     }
 
     setBulkAuthenticityPending(false);
     setBulkAuthenticityProgress(null);
     if (failed > 0) {
       setBulkAuthenticityError(
-        `${failed} of ${queue.length} authenticity report${queue.length === 1 ? "" : "s"} failed.`,
+        `${failed} of ${queue.length} generate-all-reports run${queue.length === 1 ? "" : "s"} failed.`,
       );
     }
   }
@@ -1064,18 +1518,12 @@ export function OffboardingReviewDashboard({
     setRunningUserIds((prev) => ({ ...prev, [user.id]: true }));
     setRunningAuthenticityUserIds((prev) => ({ ...prev, [user.id]: true }));
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
       const res = await fetch(
         "/api/special-projects/offboarding-review/authenticity-report",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: user.userId,
-            email: user.csvEmail,
-            cookie: cookie || undefined,
-          }),
+          body: JSON.stringify(offboardingAuthenticityReportBody(user)),
         },
       );
       const json = (await parseOffboardingFetchJson(res)) as { error?: string };
@@ -1099,25 +1547,55 @@ export function OffboardingReviewDashboard({
     }
   }
 
-  async function generateAllReports(user: OffboardingReviewPerson): Promise<void> {
+  async function startPangramWriterAuthenticityReport(
+    user: OffboardingReviewPerson,
+  ): Promise<void> {
     if (!user.userId) return;
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    setRunningPangramWriterAuthenticityUserIds((prev) => ({ ...prev, [user.id]: true }));
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/pangram-writer-authenticity-report",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(offboardingAuthenticityReportBody(user)),
+        },
+      );
+      const json = (await parseOffboardingFetchJson(res)) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+    } catch (error) {
+      setRunningPangramWriterAuthenticityUserIds((prev) => {
+        const next = { ...prev };
+        delete next[user.id];
+        return next;
+      });
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error
+            ? error.message
+            : "Failed to start Pangram authenticity report",
+      }));
+    }
+  }
+
+  async function generateAllReports(
+    user: OffboardingReviewPerson,
+  ): Promise<{ ok: boolean }> {
+    if (!user.userId) return { ok: false };
     setGenerateAllReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
     setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
     setRunningUserIds((prev) => ({ ...prev, [user.id]: true }));
-    setRunningAuthenticityUserIds((prev) => ({ ...prev, [user.id]: true }));
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
       const res = await fetch(
         "/api/special-projects/offboarding-review/authenticity-report",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: user.userId,
-            email: user.csvEmail,
-            cookie: cookie || undefined,
-          }),
+          body: JSON.stringify(offboardingAuthenticityReportBody(user)),
         },
       );
       const json = (await parseOffboardingFetchJson(res)) as { error?: string };
@@ -1140,15 +1618,51 @@ export function OffboardingReviewDashboard({
 
       await runChecks(user);
       await runTemplatingCheck(user);
+
+      if (personFlaggedForIgnoringFeedback(user)) {
+        setRunningFeedbackFollowThroughUserIds((prev) => ({ ...prev, [user.id]: true }));
+        const fftRes = await fetch(
+          "/api/special-projects/offboarding-review/feedback-follow-through-report",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(offboardingFeedbackFollowThroughReportBody(user)),
+          },
+        );
+        const fftJson = (await parseOffboardingFetchJson(fftRes)) as { error?: string };
+        if (!fftRes.ok) {
+          throw new Error(fftJson.error ?? `Request failed (${fftRes.status})`);
+        }
+        const fftOutcome = await waitForFeedbackFollowThroughJobComplete(user);
+        if (fftOutcome.status === "failed" && fftOutcome.error) {
+          throw new Error(fftOutcome.error);
+        }
+        if (fftOutcome.snapshot) {
+          setUsers((prev) =>
+            prev.map((row) =>
+              row.id === user.id
+                ? { ...row, feedbackFollowThrough: fftOutcome.snapshot! }
+                : row,
+            ),
+          );
+        }
+        setRunningFeedbackFollowThroughUserIds((prev) => {
+          const next = { ...prev };
+          delete next[user.id];
+          return next;
+        });
+      }
+      return { ok: true };
     } catch (error) {
       setErrorByUserId((prev) => ({
         ...prev,
         [user.id]:
           error instanceof Error ? error.message : "Failed to generate all reports",
       }));
+      return { ok: false };
     } finally {
       setGenerateAllReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
-      setRunningAuthenticityUserIds((prev) => {
+      setRunningFeedbackFollowThroughUserIds((prev) => {
         const next = { ...prev };
         delete next[user.id];
         return next;
@@ -1160,11 +1674,13 @@ export function OffboardingReviewDashboard({
   const trimmedSearch = searchQuery.trim();
   const isSearchFiltered = trimmedSearch.length > 0;
   const isStatusFiltered = statusFilter !== "all";
-  const isFiltered = isSearchFiltered || isStatusFiltered;
+  const isFiltered =
+    isSearchFiltered || isStatusFiltered || filterIgnoresFeedbackOnly;
 
   function clearFilters(): void {
     setSearchQuery("");
     setStatusFilter("all");
+    setFilterIgnoresFeedbackOnly(false);
   }
 
   const tableHeaderClass =
@@ -1174,6 +1690,9 @@ export function OffboardingReviewDashboard({
 
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40">
+      <div className="border-b border-zinc-800/80 p-4">
+        <FleetSessionStatusBanner />
+      </div>
       {dashboardMode === "active" ? (
         <>
           <OffboardingReviewAddUser
@@ -1281,18 +1800,18 @@ export function OffboardingReviewDashboard({
                 usersNeedingAuthenticityReport.length === 0 ||
                 (hasRunningAuthenticity && !bulkAuthenticityPending)
               }
-              onClick={() => void runAllMissingAuthenticityReports()}
+              onClick={() => void runBulkGenerateAllReports()}
               className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {bulkAuthenticityPending
                 ? bulkAuthenticityProgress
-                  ? `Authenticity report ${bulkAuthenticityProgress.current}/${bulkAuthenticityProgress.total}${
+                  ? `Generate all reports ${bulkAuthenticityProgress.current}/${bulkAuthenticityProgress.total}${
                       bulkAuthenticityProgress.userName
                         ? ` — ${bulkAuthenticityProgress.userName}`
                         : ""
                     }…`
-                  : "Starting authenticity reports…"
-                : `Run missing authenticity reports (${usersNeedingAuthenticityReport.length})`}
+                  : "Starting generate all reports…"
+                : `Generate all reports (${usersNeedingAuthenticityReport.length})`}
             </button>
           </>
         ) : null}
@@ -1314,6 +1833,21 @@ export function OffboardingReviewDashboard({
             ))}
           </select>
         </label>
+        {isTaskWriters && ignoresFeedbackFlaggedCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => setFilterIgnoresFeedbackOnly((active) => !active)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs transition ${
+              filterIgnoresFeedbackOnly
+                ? "border-rose-800/70 bg-rose-950/30 text-rose-100"
+                : "border-zinc-700 text-zinc-300 hover:text-zinc-100"
+            }`}
+          >
+            {filterIgnoresFeedbackOnly
+              ? `Ignores QA feedback (${ignoresFeedbackFlaggedCount})`
+              : `Filter: ignores QA feedback (${ignoresFeedbackFlaggedCount})`}
+          </button>
+        ) : null}
         {showStatusFilter ? (
           <label className="flex items-center gap-2 text-sm text-zinc-500">
             <span className="whitespace-nowrap">Status</span>
@@ -1383,6 +1917,7 @@ export function OffboardingReviewDashboard({
                   <th className={`${tableHeaderClass} text-left`}>Authenticity</th>
                   <th className={`${tableHeaderClass} text-left`}>Similarity</th>
                   <th className={`${tableHeaderClass} text-left`}>Templating</th>
+                  <th className={`${tableHeaderClass} text-left`}>Feedback follow-through</th>
                   <th className={`${tableHeaderClass} text-left`}>Slack Thread</th>
                 </>
               ) : (
@@ -1398,18 +1933,39 @@ export function OffboardingReviewDashboard({
           {visibleUsers.map((user) => {
             const running = !!runningUserIds[user.id];
             const authenticityRunning = !!runningAuthenticityUserIds[user.id];
+            const pangramWriterAuthenticityRunning =
+              !!runningPangramWriterAuthenticityUserIds[user.id];
             const generateAllReportsLoading = !!generateAllReportsLoadingUserIds[user.id];
             const slackSearching = !!slackSearchUserIds[user.id];
             const slack = user.results.slackThread;
             const pdfLoading = !!pdfLoadingUserIds[user.id];
+            const pangramWriterPdfLoading = !!pangramWriterPdfLoadingUserIds[user.id];
             const templatingPdfLoading = !!templatingPdfLoadingUserIds[user.id];
             const similarityPdfLoading = !!similarityPdfLoadingUserIds[user.id];
             const combinedReportsLoading = !!combinedReportsLoadingUserIds[user.id];
             const authenticitySnapshot = offboardingPrimaryAuthenticitySnapshot(user.results);
             const authenticityDone = authenticitySnapshot.status === "completed";
             const authenticityFailed = authenticitySnapshot.status === "failed";
+            const pangramWriterSnapshot = user.results.pangramWriterAuthenticity;
+            const pangramWriterDone = pangramWriterSnapshot.status === "completed";
+            const pangramWriterFailed = pangramWriterSnapshot.status === "failed";
             const similarityDone = user.results.similarity.status === "completed";
             const templatingDone = user.results.templating.status === "completed";
+            const feedbackFollowThroughPdfLoading =
+              !!feedbackFollowThroughPdfLoadingUserIds[user.id];
+            const feedbackFollowThroughRunning =
+              !!runningFeedbackFollowThroughUserIds[user.id];
+            const feedbackFollowThroughSnapshot = user.feedbackFollowThrough;
+            const feedbackFollowThroughDone =
+              feedbackFollowThroughSnapshot.status === "completed";
+            const feedbackFollowThroughFailed =
+              feedbackFollowThroughSnapshot.status === "failed";
+            const ignoresFeedbackFlagged = personFlaggedForIgnoringFeedback(user);
+            const canRerunFeedbackFollowThrough =
+              !!user.userId &&
+              (feedbackFollowThroughDone || feedbackFollowThroughFailed) &&
+              !feedbackFollowThroughRunning &&
+              !generateAllReportsLoading;
             const conflictsRunning = !!runningConflictsUserIds[user.id];
             const conflictsPdfLoading = !!conflictsPdfLoadingUserIds[user.id];
             const conflictsSnapshot = user.qaFeedbackConflicts;
@@ -1425,6 +1981,10 @@ export function OffboardingReviewDashboard({
               !authenticityRunning &&
               !bulkAuthenticityPending &&
               !generateAllReportsLoading;
+            const canRerunPangramWriterAuthenticity =
+              !!user.userId &&
+              (pangramWriterDone || pangramWriterFailed) &&
+              !pangramWriterAuthenticityRunning;
             const recheckUpcoming = isOffboardingRecheckUpcoming(user.recheckAtIso);
             const actionReady24h = user.actionReady24h;
             const rowHighlightClass = actionReady24h
@@ -1455,6 +2015,14 @@ export function OffboardingReviewDashboard({
                         Manual
                       </span>
                     ) : null}
+                    {ignoresFeedbackFlagged ? (
+                      <span
+                        className="rounded-full border border-rose-800/70 bg-rose-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-100"
+                        title="Senior review flag: repeatedly ignores QA feedback"
+                      >
+                        Ignores QA feedback
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-1 font-[family-name:var(--font-mono)] text-xs text-zinc-500">
                     {user.csvEmail ?? "No email"}
@@ -1481,6 +2049,11 @@ export function OffboardingReviewDashboard({
                     notes={user.notes}
                     onEdit={() => setNotesEditUser(user)}
                   />
+                  {user.relevantTaskIds.length > 0 ? (
+                    <p className="mt-1 font-[family-name:var(--font-mono)] text-[11px] text-zinc-500">
+                      Tasks: {user.relevantTaskIds.join(", ")}
+                    </p>
+                  ) : null}
                 </td>
                 {isTaskWriters ? (
                   <>
@@ -1549,6 +2122,51 @@ export function OffboardingReviewDashboard({
                   <p className="mt-1 text-zinc-500">
                     Updated {dateLabel(authenticitySnapshot.checkedAtIso)}
                   </p>
+                  {isTaskWriters ? (
+                    <div className="mt-3 border-t border-zinc-800/80 pt-2">
+                      <p className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+                        Pangram (optional)
+                      </p>
+                      {pangramWriterDone && user.userId ? (
+                        <button
+                          type="button"
+                          disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
+                          onClick={() => void openPangramWriterAuthenticityPdf(user)}
+                          className="group mt-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50"
+                          title="Open Pangram authenticity PDF (10 production or recent tasks)"
+                        >
+                          <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
+                            {pangramWriterPdfLoading
+                              ? "Opening PDF…"
+                              : pangramWriterAuthenticityText(user.results)}
+                          </p>
+                          <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
+                            Click to print / save PDF
+                          </p>
+                        </button>
+                      ) : (
+                        <p className="mt-1">{pangramWriterAuthenticityText(user.results)}</p>
+                      )}
+                      {pangramWriterAuthenticityRunning ? (
+                        <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
+                          Pangram report running…
+                        </p>
+                      ) : null}
+                      {canRerunPangramWriterAuthenticity ? (
+                        <button
+                          type="button"
+                          disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
+                          onClick={() => void startPangramWriterAuthenticityReport(user)}
+                          className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Re-run Pangram report
+                        </button>
+                      ) : null}
+                      <p className="mt-1 text-zinc-500">
+                        Updated {dateLabel(pangramWriterSnapshot.checkedAtIso)}
+                      </p>
+                    </div>
+                  ) : null}
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-300`}>
                   {similarityDone && user.userId ? (
@@ -1614,6 +2232,64 @@ export function OffboardingReviewDashboard({
                   ) : null}
                   <p className="mt-1 text-zinc-500">
                     Updated {dateLabel(user.results.templating.checkedAtIso)}
+                  </p>
+                </td>
+                <td className={`${tableCellClass} text-xs text-zinc-300`}>
+                  {feedbackFollowThroughDone && user.userId ? (
+                    <button
+                      type="button"
+                      disabled={
+                        feedbackFollowThroughPdfLoading || feedbackFollowThroughRunning
+                      }
+                      onClick={() => void openFeedbackFollowThroughPdf(user)}
+                      className="group text-left transition disabled:cursor-not-allowed disabled:opacity-50"
+                      title="Open revision feedback follow-through PDF"
+                    >
+                      <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
+                        {feedbackFollowThroughPdfLoading
+                          ? "Opening PDF…"
+                          : feedbackFollowThroughSummaryText(feedbackFollowThroughSnapshot)}
+                      </p>
+                      <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
+                        Click to print / save PDF
+                      </p>
+                    </button>
+                  ) : (
+                    <p>{feedbackFollowThroughSummaryText(feedbackFollowThroughSnapshot)}</p>
+                  )}
+                  {feedbackFollowThroughSnapshot.flaggedTaskCount > 0 ? (
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      {feedbackFollowThroughSnapshot.flaggedTaskCount} flagged task
+                      {feedbackFollowThroughSnapshot.flaggedTaskCount === 1 ? "" : "s"}{" "}
+                      in batch
+                    </p>
+                  ) : null}
+                  {feedbackFollowThroughRunning ? (
+                    <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
+                      Feedback follow-through running…
+                    </p>
+                  ) : null}
+                  {canRerunFeedbackFollowThrough ? (
+                    <button
+                      type="button"
+                      disabled={feedbackFollowThroughRunning}
+                      onClick={() => void startFeedbackFollowThroughReport(user)}
+                      className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Re-run feedback follow-through
+                    </button>
+                  ) : user.userId && feedbackFollowThroughSnapshot.status === "not_run" ? (
+                    <button
+                      type="button"
+                      disabled={feedbackFollowThroughRunning || generateAllReportsLoading}
+                      onClick={() => void startFeedbackFollowThroughReport(user)}
+                      className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Run feedback follow-through
+                    </button>
+                  ) : null}
+                  <p className="mt-1 text-zinc-500">
+                    Updated {dateLabel(feedbackFollowThroughSnapshot.checkedAtIso)}
                   </p>
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-300`}>
@@ -1714,6 +2390,7 @@ export function OffboardingReviewDashboard({
                     <OffboardingReviewUserActions
                       user={user}
                       running={!!authenticityRunning}
+                      pangramWriterRunning={!!pangramWriterAuthenticityRunning}
                       generateAllReportsLoading={generateAllReportsLoading}
                       templatingRunning={!!templatingUserIds[user.id]}
                       templatingPdfLoading={templatingPdfLoading}
@@ -1726,11 +2403,25 @@ export function OffboardingReviewDashboard({
                         void handleExpertTaskStatsUpdated(userId, stats)
                       }
                       authenticityRunLabel={authenticityRunLabel(user.results)}
+                      pangramWriterAuthenticityRunLabel={pangramWriterAuthenticityRunLabel(
+                        user.results,
+                      )}
                       error={errorByUserId[user.id]}
-                      onGenerateAllReports={() => void generateAllReports(user)}
+                      onGenerateAllReports={() => generateAllReports(user)}
                       onRunSimilarity={() => void runChecks(user)}
                       onRunAuthenticity={() => void startAuthenticityReport(user)}
+                      onRunPangramWriterAuthenticity={() =>
+                        void startPangramWriterAuthenticityReport(user)
+                      }
                       onRunTemplating={() => void runTemplatingCheck(user)}
+                      onRunFeedbackFollowThrough={() =>
+                        void startFeedbackFollowThroughReport(user)
+                      }
+                      onOpenFeedbackFollowThroughPdf={() =>
+                        void openFeedbackFollowThroughPdf(user)
+                      }
+                      feedbackFollowThroughRunning={feedbackFollowThroughRunning}
+                      feedbackFollowThroughPdfLoading={feedbackFollowThroughPdfLoading}
                       onError={(message) =>
                         setErrorByUserId((prev) => ({ ...prev, [user.id]: message }))
                       }
@@ -1740,7 +2431,9 @@ export function OffboardingReviewDashboard({
                       variant="qa_feedback"
                       user={user}
                       error={errorByUserId[user.id]}
-                      onFeedbackFetched={() => router.refresh()}
+                      onFeedbackFetched={(snapshot) =>
+                        handleFeedbackFetched(user, snapshot)
+                      }
                       onQaFeedbackConflictsUpdated={(analysis) =>
                         handleQaFeedbackConflictsUpdated(user.id, analysis)
                       }

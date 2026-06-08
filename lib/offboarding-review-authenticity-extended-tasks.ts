@@ -14,6 +14,12 @@ import {
 } from "@/lib/fleet-user-eval-tasks";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
 import type { FleetSupabaseClientOptions } from "@/lib/fleet-pass-at-k";
+import {
+  fleetTaskMatchesRef,
+  loadFlaggedAuthenticityInputTasks,
+  mergeAuthenticityInputTasksWithFlagged,
+  uniqueRelevantTaskIds,
+} from "@/lib/offboarding-review-flagged-authenticity-tasks";
 import type { UserTaskAuthenticityInputTask } from "@/lib/user-task-authenticity-types";
 
 type LocalPromptRow = {
@@ -152,6 +158,7 @@ export async function loadQaReviewedAuthenticityInputTasks(
     userId: string;
     cookie?: string | null;
     maxTasks?: number;
+    relevantTaskIds?: string[];
   },
 ): Promise<{
   tasks: UserTaskAuthenticityInputTask[];
@@ -162,25 +169,48 @@ export async function loadQaReviewedAuthenticityInputTasks(
   const userId = input.userId.trim();
   const maxTasks = input.maxTasks ?? OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS;
   const cookie = input.cookie?.trim() ?? "";
+  const relevantTaskIds = input.relevantTaskIds ?? [];
   const fleetFile = loadOffboardingFleetTasksFile(userId);
 
+  const flaggedOnly = await loadFlaggedAuthenticityInputTasks(prisma, {
+    userId,
+    relevantTaskIds,
+    fleetTasks: fleetFile?.tasks ?? null,
+  });
+
   if (!fleetFile?.tasks.length) {
+    if (flaggedOnly.tasks.length > 0) {
+      return {
+        tasks: flaggedOnly.tasks,
+        loadError: null,
+        skippedNoPrompt: flaggedOnly.skippedNoPrompt,
+        qaReviewedCount: 0,
+      };
+    }
     return {
       tasks: [],
       loadError:
         "Run Get My Tasks first to load QA-reviewed task metadata from Fleet.",
-      skippedNoPrompt: 0,
+      skippedNoPrompt: flaggedOnly.skippedNoPrompt,
       qaReviewedCount: 0,
     };
   }
 
   const qaReviewed = selectQaReviewedFleetTasks(fleetFile.tasks, maxTasks);
   if (qaReviewed.length === 0) {
+    if (flaggedOnly.tasks.length > 0) {
+      return {
+        tasks: flaggedOnly.tasks,
+        loadError: null,
+        skippedNoPrompt: flaggedOnly.skippedNoPrompt,
+        qaReviewedCount: 0,
+      };
+    }
     return {
       tasks: [],
       loadError:
         "No QA-reviewed tasks found for this user. Re-run Get My Tasks if the Fleet export is stale.",
-      skippedNoPrompt: 0,
+      skippedNoPrompt: flaggedOnly.skippedNoPrompt,
       qaReviewedCount: 0,
     };
   }
@@ -232,22 +262,58 @@ export async function loadQaReviewedAuthenticityInputTasks(
     );
   });
 
-  if (tasks.length === 0) {
+  const flaggedFleetTasks: UserTaskAuthenticityInputTask[] = [];
+  const seenTaskKeys = new Set(
+    [...flaggedOnly.tasks, ...tasks].map((task) => task.id.trim().toLowerCase()),
+  );
+  for (const ref of uniqueRelevantTaskIds(relevantTaskIds)) {
+    const fleetTask = fleetFile.tasks.find((task) => fleetTaskMatchesRef(task, ref));
+    if (!fleetTask) continue;
+    const taskKey = (fleetTask.key?.trim() || fleetTask.id).toLowerCase();
+    if (seenTaskKeys.has(taskKey) || seenTaskKeys.has(fleetTask.id.trim().toLowerCase())) {
+      continue;
+    }
+    const local = resolveLocalPrompt(fleetTask, maps);
+    const fleetPrompt = fleetPromptByTaskId.get(fleetTask.id.trim().toLowerCase());
+    const prompt = local?.body?.trim() || fleetPrompt?.prompt?.trim() || "";
+    if (!prompt) {
+      skippedNoPrompt += 1;
+      continue;
+    }
+    const inputTask = fleetTaskToInputTask(
+      fleetTask,
+      userId,
+      flaggedFleetTasks.length,
+      prompt,
+      local ? null : (fleetPrompt?.envKey ?? null),
+    );
+    flaggedFleetTasks.push(inputTask);
+    seenTaskKeys.add(taskKey);
+    seenTaskKeys.add(fleetTask.id.trim().toLowerCase());
+  }
+
+  const merged = mergeAuthenticityInputTasksWithFlagged(
+    [...flaggedOnly.tasks, ...flaggedFleetTasks],
+    tasks,
+    maxTasks,
+  );
+
+  if (merged.length === 0) {
     return {
       tasks: [],
       loadError:
-        skippedNoPrompt > 0
+        skippedNoPrompt > 0 || flaggedOnly.skippedNoPrompt > 0
           ? "QA-reviewed tasks were found, but none had prompt text locally or via Fleet. Ingest missing tasks or paste your Fleet session cookie before running the extended report."
           : "No QA-reviewed tasks with prompt text were available for analysis.",
-      skippedNoPrompt,
+      skippedNoPrompt: skippedNoPrompt + flaggedOnly.skippedNoPrompt,
       qaReviewedCount: qaReviewed.length,
     };
   }
 
   return {
-    tasks,
+    tasks: merged,
     loadError: null,
-    skippedNoPrompt,
+    skippedNoPrompt: skippedNoPrompt + flaggedOnly.skippedNoPrompt,
     qaReviewedCount: qaReviewed.length,
   };
 }

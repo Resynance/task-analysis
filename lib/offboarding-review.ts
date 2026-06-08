@@ -7,6 +7,7 @@ import { fetchFleetExpertBasicInfo } from "@/lib/fleet-expert-basic-info";
 import { parseFleetExpertProfileUrl } from "@/lib/fleet-expert-profile-url";
 import { fetchPromptLibraryMeta } from "@/lib/prompt-library-page";
 import { analyzeOffboardingAuthenticityWithPangram } from "@/lib/offboarding-review-pangram-authenticity";
+import { resolveOffboardingReportRelevantTaskIds } from "@/lib/offboarding-review-report-task-ids";
 import { summarizeOffboardingAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
 import { OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE } from "@/lib/offboarding-review-authenticity-pdf";
 import {
@@ -33,6 +34,12 @@ import {
   appendOffboardingReviewAddedUser,
   loadOffboardingReviewAddedUsers,
 } from "@/lib/offboarding-review-added-users";
+import { enrichOffboardingAddedUsersWithFlagTaskIds } from "@/lib/offboarding-review-flag-task-ids";
+import {
+  emptyOffboardingFeedbackFollowThroughSnapshot,
+  offboardingFeedbackFollowThroughSnapshotFromAnalysis,
+} from "@/lib/offboarding-review-feedback-follow-through-snapshot";
+import { loadOffboardingRecentTasksFeedbackAnalysis } from "@/lib/offboarding-recent-tasks-feedback-analysis-store";
 import {
   loadOffboardingReviewUserStatuses,
   offboardingUserStatusStorageKey,
@@ -127,6 +134,7 @@ function defaultResultSnapshot(): OffboardingReviewResultSnapshot {
   return {
     authenticity: { ...emptyAuthenticity },
     extendedAuthenticity: { ...emptyAuthenticity },
+    pangramWriterAuthenticity: { ...emptyAuthenticity },
     similarity: {
       status: "not_run",
       checkedAtIso: null,
@@ -180,6 +188,10 @@ function normalizeResultSnapshot(
     extendedAuthenticity: {
       ...defaults.extendedAuthenticity,
       ...snapshot.extendedAuthenticity,
+    },
+    pangramWriterAuthenticity: {
+      ...defaults.pangramWriterAuthenticity,
+      ...snapshot.pangramWriterAuthenticity,
     },
     similarity: { ...defaults.similarity, ...snapshot.similarity },
     templating: { ...defaults.templating, ...snapshot.templating },
@@ -371,6 +383,10 @@ function buildOffboardingPerson(input: {
     expertTaskStats: input.expertTaskStats ?? emptyExpertTaskStatsSnapshot(),
     providedFeedback: providedFeedbackSnapshotFromFleetFile(input.userId),
     qaFeedbackConflicts: qaFeedbackConflictsSnapshotFromUser(input.userId, input.csvEmail),
+    feedbackFollowThrough: feedbackFollowThroughSnapshotFromUser(
+      input.userId,
+      input.csvEmail,
+    ),
     results:
       normalizeResultSnapshot(
         resultKey ? input.snapshotFile.byUserKey[resultKey] : undefined,
@@ -418,6 +434,16 @@ function qaFeedbackConflictsSnapshotFromUser(
   }
   return offboardingQaFeedbackConflictsSnapshotFromAnalysis(
     loadOffboardingQaFeedbackConflictsAnalysis({ userId, email: csvEmail }),
+  );
+}
+
+function feedbackFollowThroughSnapshotFromUser(
+  userId: string | null,
+  csvEmail: string | null,
+) {
+  if (!userId) return emptyOffboardingFeedbackFollowThroughSnapshot();
+  return offboardingFeedbackFollowThroughSnapshotFromAnalysis(
+    loadOffboardingRecentTasksFeedbackAnalysis({ userId, email: csvEmail }),
   );
 }
 
@@ -517,6 +543,7 @@ export async function addOffboardingReviewUser(
     expertTaskStats: emptyExpertTaskStatsSnapshot(),
     providedFeedback: null,
     qaFeedbackConflicts: offboardingQaFeedbackConflictsSnapshotFromAnalysis(null),
+    feedbackFollowThrough: emptyOffboardingFeedbackFollowThroughSnapshot(),
     results: defaultResultSnapshot(),
     workflowStatus: "pending",
     monitoringStartedAtIso: null,
@@ -703,7 +730,10 @@ export async function loadOffboardingReviewDashboard(
     }
   }
 
-  const manualEntries = loadOffboardingReviewAddedUsers(roster);
+  const manualEntries = enrichOffboardingAddedUsersWithFlagTaskIds(
+    loadOffboardingReviewAddedUsers(roster),
+    roster,
+  );
   for (const [idx, entry] of manualEntries.entries()) {
     const profile = profileById.get(entry.userId.toLowerCase());
     const email = entry.email ?? profile?.email?.toLowerCase() ?? null;
@@ -723,7 +753,7 @@ export async function loadOffboardingReviewDashboard(
         conclusion: null,
         source: "Manual",
         notes: entry.notes,
-        relevantTaskIds: [],
+        relevantTaskIds: entry.relevantTaskIds ?? [],
         promptStats,
         expertTaskStats,
         snapshotFile,
@@ -749,6 +779,7 @@ export async function runOffboardingChecksForUser(
     userId: string;
     email: string | null;
     mode: "authenticity" | "similarity" | "templating" | "both";
+    relevantTaskIds?: string[];
   },
 ): Promise<OffboardingReviewResultSnapshot> {
   const next = defaultResultSnapshot();
@@ -756,9 +787,15 @@ export async function runOffboardingChecksForUser(
 
   if (input.mode === "authenticity" || input.mode === "both") {
     try {
+      const relevantTaskIds = await resolveOffboardingReportRelevantTaskIds(prisma, {
+        userId: input.userId,
+        email: input.email,
+        relevantTaskIds: input.relevantTaskIds,
+      });
       const analysis = await analyzeOffboardingAuthenticityWithPangram(prisma, {
         userId: input.userId,
         maxTasks: OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS,
+        relevantTaskIds,
       });
       const summary = summarizeOffboardingAuthenticity(
         analysis.tasks,

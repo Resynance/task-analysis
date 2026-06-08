@@ -12,9 +12,9 @@
  *   npm run fleet:ingest-grade-har -- --input path/to/capture.har --merge-export
  *
  * Usage:
- *   FLEETAI_COOKIE='...' npx tsx tooling/fetch-fleet-graded-assessments.ts
+ *   npm run fleet:session -- save --cookie-file ~/.fleet-cookie.txt
+ *   npm run fleet:graded-assessments
  *   FLEETAI_COOKIE='...' npx tsx tooling/fetch-fleet-graded-assessments.ts --emails=a@x.com,b@y.com
- *   FLEETAI_COOKIE='...' npx tsx tooling/fetch-fleet-graded-assessments.ts --output ./out.json
  *   npx tsx tooling/fetch-fleet-graded-assessments.ts --cookie-file ~/.fleet-cookie.txt --dry-run
  *
  * Options:
@@ -39,6 +39,7 @@ import {
   parseFleetGradedAssessmentDetailHtml,
   parseFleetGradedAssessmentsListHtml,
 } from "../lib/fleet-graded-assessments";
+import { resolveFleetCookieForTooling } from "../lib/fleet-session-manager";
 import { getGradedAssessmentsJsonAbsolute } from "../lib/repo-paths";
 
 const DEFAULT_BASE = "https://www.fleetai.com";
@@ -126,17 +127,11 @@ async function mapConcurrency<T, R>(
   return results;
 }
 
-function cookieFromEnvAndFile(cookieFile: string | null): string {
-  if (cookieFile) {
-    return readFileSync(cookieFile, "utf8").trim();
-  }
-  const c = process.env.FLEETAI_COOKIE?.trim();
-  if (!c) {
-    throw new Error(
-      "Set FLEETAI_COOKIE or pass --cookie-file with your fleetai.com session cookie string.",
-    );
-  }
-  return c;
+async function cookieFromEnvAndFile(cookieFile: string | null): Promise<string> {
+  return resolveFleetCookieForTooling({
+    cookie: process.env.FLEETAI_COOKIE?.trim() || null,
+    cookieFile,
+  });
 }
 
 const BROWSERISH_UA =
@@ -144,7 +139,7 @@ const BROWSERISH_UA =
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const cookie = cookieFromEnvAndFile(args.cookieFile);
+  const cookie = await cookieFromEnvAndFile(args.cookieFile);
   const base = args.baseUrl.replace(/\/$/, "");
   const listPath = args.listPath.startsWith("/") ? args.listPath : `/${args.listPath}`;
   const sourceUrl = `${base}${listPath}`;

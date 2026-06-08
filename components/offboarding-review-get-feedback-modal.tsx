@@ -2,7 +2,6 @@
 
 import {
   forwardRef,
-  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -13,8 +12,11 @@ import {
   downloadOffboardingQaProvidedFeedbackPdf,
   type OffboardingQaProvidedFeedbackPdfInput,
 } from "@/lib/offboarding-qa-provided-feedback-pdf";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
-import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
+import {
+  offboardingProvidedFeedbackSnapshotFromFetch,
+  type OffboardingReviewPerson,
+  type OffboardingReviewProvidedFeedbackSnapshot,
+} from "@/lib/offboarding-review-shared";
 
 export type OffboardingFetchedFleetFeedback = {
   id: number;
@@ -50,8 +52,8 @@ type FetchFeedbackResponse = {
 type Props = {
   user: OffboardingReviewPerson;
   hideTrigger?: boolean;
-  /** Called after a successful Fleet feedback fetch (e.g. refresh QA dashboard stats). */
-  onFetched?: () => void;
+  /** Called after a successful Fleet feedback fetch with summary stats for the row. */
+  onFetched?: (snapshot: OffboardingReviewProvidedFeedbackSnapshot) => void;
 };
 
 export type OffboardingReviewFeedbackModalHandle = {
@@ -85,7 +87,6 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
   ref,
 ) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -97,15 +98,6 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
     if (!result?.feedback?.length) return 0;
     return result.feedback.filter((row) => row.ingestStatus === "missing").length;
   }, [result?.feedback]);
-
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY);
-      if (saved) setCookie(saved);
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   function openModal(): void {
     setError("");
@@ -120,20 +112,10 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
 
   async function handleFetch(): Promise<void> {
     if (!user.userId) return;
-    const trimmedCookie = cookie.trim();
-    if (!trimmedCookie) {
-      setError("Paste your fleetai.com session cookie first.");
-      return;
-    }
 
     setLoading(true);
     setError("");
     setResult(null);
-    try {
-      sessionStorage.setItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY, trimmedCookie);
-    } catch {
-      /* ignore */
-    }
 
     try {
       const res = await fetch(
@@ -142,7 +124,6 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie: trimmedCookie,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName,
             email: user.csvEmail,
@@ -154,7 +135,8 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
         throw new Error(data.error ?? `Request failed (${res.status})`);
       }
       setResult(data);
-      onFetched?.();
+      const snapshot = offboardingProvidedFeedbackSnapshotFromFetch(data);
+      if (snapshot) onFetched?.(snapshot);
     } catch (fetchError) {
       setError(
         fetchError instanceof Error ? fetchError.message : "Failed to fetch feedback",
@@ -182,15 +164,12 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
     setExporting(true);
     setError("");
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
       const res = await fetch(
         "/api/special-projects/offboarding-review/provided-feedback-pdf",
         {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            cookie: cookie || undefined,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName ?? null,
             email: user.csvEmail ?? null,
@@ -262,7 +241,9 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
                 <p className="mt-2 text-xs text-zinc-500">
                   Lists QA feedback this expert wrote on other users&apos; tasks (approvals
                   and rejections), matching Fleet expert profile → Activity. Compares each
-                  row to the local feedback library by Fleet feedback id.
+                  row to the local feedback library by Fleet feedback id. Live Fleet calls use
+                  the server session saved via{" "}
+                  <code className="text-zinc-400">npm run fleet:login</code>.
                 </p>
               </div>
               <form method="dialog" className="shrink-0">
@@ -278,19 +259,6 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            <label className="flex flex-col gap-1.5 text-sm text-zinc-400">
-              <span>Session cookie</span>
-              <textarea
-                value={cookie}
-                onChange={(e) => setCookie(e.target.value)}
-                rows={4}
-                placeholder="sb-…-auth-token=…; current-team-id=…"
-                autoComplete="off"
-                disabled={loading}
-                className="font-[family-name:var(--font-mono)] rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-sky-700/80 focus:outline-none disabled:opacity-50"
-              />
-            </label>
-
             <div className="flex flex-wrap items-start gap-2">
               <button
                 type="button"

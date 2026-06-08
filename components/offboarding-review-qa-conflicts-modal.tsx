@@ -2,7 +2,6 @@
 
 import {
   forwardRef,
-  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -11,7 +10,6 @@ import {
   downloadOffboardingQaFeedbackConflictsPdf,
   type OffboardingQaFeedbackConflictsPdfInput,
 } from "@/lib/offboarding-qa-feedback-conflicts-pdf";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
 import type { FleetRecentTaskTimelineEntry } from "@/lib/fleet-recent-task-timeline";
 import {
@@ -216,7 +214,6 @@ export const OffboardingReviewQaConflictsModal = forwardRef<
   ref,
 ) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -229,15 +226,6 @@ export const OffboardingReviewQaConflictsModal = forwardRef<
   );
 
   const displayName = user.matchedDisplayName ?? user.csvName ?? "Reviewer";
-
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY);
-      if (saved) setCookie(saved);
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   function openModal(): void {
     setError("");
@@ -270,22 +258,11 @@ export const OffboardingReviewQaConflictsModal = forwardRef<
 
   async function handleFetch(): Promise<void> {
     if (!user.userId) return;
-    const trimmedCookie = cookie.trim();
-    if (!trimmedCookie) {
-      setError("Paste your fleetai.com session cookie first.");
-      return;
-    }
 
     setLoading(true);
     setError("");
     setFetchResult(null);
     setAnalysis(null);
-
-    try {
-      sessionStorage.setItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY, trimmedCookie);
-    } catch {
-      /* ignore */
-    }
 
     try {
       const res = await fetch(
@@ -294,7 +271,6 @@ export const OffboardingReviewQaConflictsModal = forwardRef<
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie: trimmedCookie,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName,
             email: user.csvEmail,
@@ -408,22 +384,13 @@ export const OffboardingReviewQaConflictsModal = forwardRef<
             </h2>
             <p className="mt-1 text-sm text-zinc-400">
               Up to 5 most recent tasks where {displayName} reviewed and another QA left
-              feedback afterward — checks for gaps or conflicts in their review.
+              feedback afterward — checks for gaps or conflicts in their review. Live Fleet
+              calls use the server session saved via{" "}
+              <code className="text-zinc-400">npm run fleet:login</code>.
             </p>
           </header>
 
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            <label className="block text-xs text-zinc-500">
-              Fleet session cookie
-              <textarea
-                value={cookie}
-                onChange={(event) => setCookie(event.target.value)}
-                rows={2}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-200"
-                placeholder="Paste fleetai.com cookie…"
-              />
-            </label>
-
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"

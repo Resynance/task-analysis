@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
 
 type IngestResponse = {
@@ -38,20 +37,6 @@ export function OffboardingReviewIngestMissingFeedback({
   async function handleIngest(): Promise<void> {
     if (!user.userId) return;
 
-    let cookie = "";
-    try {
-      cookie = sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY) ?? "";
-    } catch {
-      /* ignore */
-    }
-    const trimmedCookie = cookie.trim();
-    if (!trimmedCookie) {
-      setError(
-        "Fleet session cookie required. Use Get My Feedback first, or paste your cookie there.",
-      );
-      return;
-    }
-
     setLoading(true);
     setError("");
     setSuccess("");
@@ -63,7 +48,6 @@ export function OffboardingReviewIngestMissingFeedback({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie: trimmedCookie,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName,
             email: user.csvEmail,

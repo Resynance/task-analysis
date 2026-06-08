@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveLlmConfig } from "@/lib/llm-config";
+import { formatOpenRouterProviderLabel } from "@/lib/openrouter-routing";
 
 export async function GET() {
   try {
@@ -22,11 +23,15 @@ export async function GET() {
         : cfg.provider === "remote_api"
           ? cfg.remoteApiBaseUrl
           : cfg.lmstudioBaseUrl;
+    const openrouterProvider = formatOpenRouterProviderLabel(
+      cfg.openrouterProviderOrder,
+    );
 
     return NextResponse.json({
       provider: cfg.provider,
       model,
       baseUrl,
+      openrouterProvider,
       configured,
       openrouterApiKeySource: cfg.openrouterApiKeySource,
       remoteApiKeySource: cfg.remoteApiKeySource,

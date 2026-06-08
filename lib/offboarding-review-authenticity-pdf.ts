@@ -2,8 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { summarizeOffboardingAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
+import {
+  summarizeOffboardingAuthenticity,
+  summarizeOffboardingPangramAuthenticity,
+} from "@/lib/offboarding-review-authenticity-summary";
 import type { OffboardingAuthenticityAnalysis } from "@/lib/offboarding-review-pangram-authenticity";
+import type { OffboardingPangramWriterAuthenticityAnalysis } from "@/lib/offboarding-review-pangram-writer-authenticity";
 import {
   isOffboardingAuthenticityPdfInput,
   type OffboardingAuthenticityPdfInput,
@@ -14,6 +18,7 @@ import { sortAuthenticityTasksNewestFirst } from "@/lib/user-task-authenticity-p
 import { enrichAuthenticityTaskResultsFromPromptLibrary } from "@/lib/user-task-authenticity-task-meta";
 import type { UserTaskAuthenticityPdfInput } from "@/lib/user-task-authenticity-pdf";
 import { offboardingSnapshotKey } from "@/lib/offboarding-review";
+import { OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS } from "@/lib/offboarding-review-shared";
 
 const AUTHENTICITY_REPORTS_RELATIVE_DEFAULT =
   "projects/offboarding-review/authenticity-reports.json";
@@ -84,6 +89,15 @@ function legacyExtendedAuthenticityReportStorageKey(input: {
   return `${base}:extended`;
 }
 
+export function offboardingPangramWriterAuthenticityReportStorageKey(input: {
+  userId: string;
+  email: string | null;
+}): string | null {
+  const base = offboardingSnapshotKey(input.userId, input.email);
+  if (!base) return null;
+  return `${base}:pangram-writer`;
+}
+
 export function buildAuthenticityPdfInputFromPangramAnalysis(
   analysis: OffboardingAuthenticityAnalysis,
   generatedAtIso?: string,
@@ -113,6 +127,32 @@ export function buildAuthenticityPdfInputFromPangramAnalysis(
   };
 }
 
+export function buildAuthenticityPdfInputFromPangramWriterAnalysis(
+  analysis: OffboardingPangramWriterAuthenticityAnalysis,
+  generatedAtIso?: string,
+): OffboardingAuthenticityPdfInput {
+  const highProbabilityScore = OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE;
+  const tasks = sortAuthenticityTasksNewestFirst(analysis.tasks);
+  const summary = summarizeOffboardingPangramAuthenticity(tasks, highProbabilityScore);
+  return {
+    generatedAtIso: generatedAtIso ?? new Date().toISOString(),
+    provider: "pangram",
+    reportVariant: "pangram_writer",
+    pangramWriterMeta: {
+      usedProductionOnly: analysis.usedProductionOnly,
+      maxTasks: OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS,
+    },
+    summary: {
+      total: summary.total,
+      highProbabilityScore,
+      aiGeneratedHighProbabilityCount: summary.highRiskCount,
+      overallRisk: summary.overallRisk,
+      rationale: summary.rationale,
+    },
+    tasks,
+  };
+}
+
 /** @deprecated Alias — name retained for call sites. */
 export const buildAuthenticityPdfInputFromAnalysis =
   buildAuthenticityPdfInputFromPangramAnalysis;
@@ -129,6 +169,18 @@ export async function saveOffboardingAuthenticityPdfReport(
   await writeAuthenticityReportsFile(file);
 }
 
+export async function saveOffboardingPangramWriterAuthenticityPdfReport(
+  input: { userId: string; email: string | null },
+  report: OffboardingAuthenticityPdfInput,
+): Promise<void> {
+  const key = offboardingPangramWriterAuthenticityReportStorageKey(input);
+  if (!key) return;
+  const file = readAuthenticityReportsFile();
+  file.byUserKey[key] = { ...report, reportVariant: "pangram_writer" };
+  file.updatedAtIso = new Date().toISOString();
+  await writeAuthenticityReportsFile(file);
+}
+
 export function loadOffboardingAuthenticityPdfReport(input: {
   userId: string;
   email: string | null;
@@ -137,6 +189,17 @@ export function loadOffboardingAuthenticityPdfReport(input: {
   if (!key) return null;
   const byUserKey = readAuthenticityReportsFile().byUserKey;
   return byUserKey[key] ?? byUserKey[legacyExtendedAuthenticityReportStorageKey(input)!] ?? null;
+}
+
+export function loadOffboardingPangramWriterAuthenticityPdfReport(input: {
+  userId: string;
+  email: string | null;
+}): OffboardingAuthenticityPdfInput | null {
+  const key = offboardingPangramWriterAuthenticityReportStorageKey(input);
+  if (!key) return null;
+  const report = readAuthenticityReportsFile().byUserKey[key];
+  if (!report || !isOffboardingAuthenticityPdfInput(report)) return null;
+  return report;
 }
 
 async function enrichAuthenticityPdfInput(
@@ -172,6 +235,21 @@ export async function loadOffboardingAuthenticityPdfReportEnriched(
     if (isOffboardingAuthenticityPdfInput(enriched)) {
       await saveOffboardingAuthenticityPdfReport(input, enriched);
     }
+  }
+  return enriched;
+}
+
+export async function loadOffboardingPangramWriterAuthenticityPdfReportEnriched(
+  prisma: PrismaClient,
+  input: { userId: string; email: string | null },
+  options?: { persist?: boolean },
+): Promise<OffboardingAuthenticityPdfInput | null> {
+  const report = loadOffboardingPangramWriterAuthenticityPdfReport(input);
+  if (!report) return null;
+  const enriched = await enrichAuthenticityPdfInput(prisma, report);
+  if (!isOffboardingAuthenticityPdfInput(enriched)) return null;
+  if (options?.persist) {
+    await saveOffboardingPangramWriterAuthenticityPdfReport(input, enriched);
   }
   return enriched;
 }

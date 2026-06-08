@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  parseOpenRouterProviderAllowFallbacks,
+  parseOpenRouterProviderOrder,
+} from "@/lib/openrouter-routing";
 
 /**
  * Process-environment bootstrap: `DATABASE_URL`, default LLM provider and URLs. These are env
@@ -38,11 +42,22 @@ export function getLlmEnvDefaults() {
     process.env.OPENAI_API_KEY?.trim() ||
     null;
 
+  const openrouterProviderOrderRaw =
+    process.env.OPENROUTER_PROVIDER_ORDER ?? "parasail/fp8";
+
   return {
     provider,
     openrouterBaseUrl:
       process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
-    openrouterModel: process.env.OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
+    openrouterModel:
+      process.env.OPENROUTER_MODEL ?? "deepseek/deepseek-v4-flash",
+    openrouterProviderOrder: parseOpenRouterProviderOrder(
+      openrouterProviderOrderRaw,
+    ),
+    openrouterProviderAllowFallbacks: parseOpenRouterProviderAllowFallbacks(
+      process.env.OPENROUTER_PROVIDER_ALLOW_FALLBACKS,
+      false,
+    ),
     openrouterApiKey: process.env.OPENROUTER_API_KEY?.trim() ?? null,
     lmstudioBaseUrl:
       process.env.LMSTUDIO_BASE_URL ?? "http://127.0.0.1:1234/v1",

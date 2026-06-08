@@ -15,6 +15,25 @@ export type OffboardingReviewProvidedFeedbackSnapshot = {
   rejectedCount: number;
 };
 
+export function offboardingProvidedFeedbackSnapshotFromFetch(input: {
+  fetchedAtIso: string | null | undefined;
+  feedbackCount?: number | null;
+  ingestedCount?: number | null;
+  missingCount?: number | null;
+  approvedCount?: number | null;
+  rejectedCount?: number | null;
+}): OffboardingReviewProvidedFeedbackSnapshot | null {
+  if (!input.fetchedAtIso?.trim()) return null;
+  return {
+    fetchedAtIso: input.fetchedAtIso,
+    feedbackCount: input.feedbackCount ?? 0,
+    ingestedCount: input.ingestedCount ?? 0,
+    missingCount: input.missingCount ?? 0,
+    approvedCount: input.approvedCount ?? 0,
+    rejectedCount: input.rejectedCount ?? 0,
+  };
+}
+
 export type OffboardingReviewQaFeedbackConflictsSnapshot = {
   status: "not_run" | "completed" | "failed";
   checkedAtIso: string | null;
@@ -25,8 +44,25 @@ export type OffboardingReviewQaFeedbackConflictsSnapshot = {
   error: string | null;
 };
 
+/** LLM review of whether revision-requested QA feedback was incorporated (task writers). */
+export type OffboardingReviewFeedbackFollowThroughSnapshot = {
+  status: "not_run" | "completed" | "failed";
+  checkedAtIso: string | null;
+  revisionCount: number;
+  ignoredCount: number;
+  partialCount: number;
+  addressedCount: number;
+  taskCount: number;
+  /** Flag-import tasks included in the analysis batch. */
+  flaggedTaskCount: number;
+  error: string | null;
+};
+
 /** Max QA-reviewed tasks (any lifecycle) for offboarding authenticity analysis / PDF. */
 export const OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS = 30;
+
+/** Max tasks for optional Pangram writer authenticity (production-first, then recent). */
+export const OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS = 10;
 
 /** @deprecated Standard authenticity used production-only tasks; extended is now the default report. */
 export const OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS = 15;
@@ -84,6 +120,8 @@ export type OffboardingReviewSlackThreadSnapshot = {
 export type OffboardingReviewResultSnapshot = {
   authenticity: OffboardingReviewAuthenticitySnapshot;
   extendedAuthenticity: OffboardingReviewAuthenticitySnapshot;
+  /** Optional Pangram v3 report for task writers (10 production or recent tasks). */
+  pangramWriterAuthenticity: OffboardingReviewAuthenticitySnapshot;
   similarity: OffboardingReviewSimilaritySnapshot;
   templating: OffboardingReviewTemplatingSnapshot;
   slackThread: OffboardingReviewSlackThreadSnapshot;
@@ -108,6 +146,7 @@ export function offboardingUserHasCachedReportCandidates(
 ): boolean {
   return (
     offboardingPrimaryAuthenticitySnapshot(snapshot).status === "completed" ||
+    snapshot.pangramWriterAuthenticity.status === "completed" ||
     snapshot.similarity.status === "completed" ||
     snapshot.templating.status === "completed"
   );
@@ -117,9 +156,14 @@ export function offboardingUserHasExportableReports(input: {
   userId: string | null;
   promptCount: number;
   results: OffboardingReviewResultSnapshot;
+  feedbackFollowThrough?: OffboardingReviewFeedbackFollowThroughSnapshot;
 }): boolean {
   if (!input.userId) return false;
-  return offboardingUserHasCachedReportCandidates(input.results) || input.promptCount > 0;
+  return (
+    offboardingUserHasCachedReportCandidates(input.results) ||
+    input.promptCount > 0 ||
+    input.feedbackFollowThrough?.status === "completed"
+  );
 }
 
 export type OffboardingReviewExpertTaskStatsSnapshot = {
@@ -160,6 +204,8 @@ export type OffboardingReviewPerson = {
   providedFeedback: OffboardingReviewProvidedFeedbackSnapshot | null;
   /** LLM conflicts review for later feedback from other QAs (QA dashboard). */
   qaFeedbackConflicts: OffboardingReviewQaFeedbackConflictsSnapshot;
+  /** Whether revision-requested QA feedback was addressed on recent tasks (task writers). */
+  feedbackFollowThrough: OffboardingReviewFeedbackFollowThroughSnapshot;
   results: OffboardingReviewResultSnapshot;
   /** True when the row was added from the dashboard (not the source CSV). */
   addedManually?: boolean;
@@ -167,6 +213,19 @@ export type OffboardingReviewPerson = {
   monitoringStartedAtIso: string | null;
   recheckAtIso: string | null;
 };
+
+const IGNORES_QA_FEEDBACK_FLAG_RE =
+  /repeatedly ignores qa feedback|repeatedly_ignores_qa_feedback/i;
+
+/** True when senior-review import notes cite the ignores-QA-feedback flag reason. */
+export function personFlaggedForIgnoringFeedback(
+  person: Pick<OffboardingReviewPerson, "notes" | "source" | "conclusion">,
+): boolean {
+  const text = [person.notes, person.source, person.conclusion]
+    .filter(Boolean)
+    .join(" ");
+  return IGNORES_QA_FEEDBACK_FLAG_RE.test(text);
+}
 
 export type OffboardingReviewUserLookupMatch = {
   userId: string;

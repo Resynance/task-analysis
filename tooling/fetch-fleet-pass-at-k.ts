@@ -6,9 +6,9 @@
  * where status is completed with verifier success=true, divided by total sessions.
  *
  * Usage:
- *   FLEETAI_COOKIE='...' npx tsx tooling/fetch-fleet-pass-at-k.ts --har ~/Downloads/passk4.har
+ *   npm run fleet:session -- save --cookie-file ~/.fleet-cookie.txt
+ *   npm run fleet:pass-at-k -- --har ~/Downloads/passk4.har
  *   FLEETAI_COOKIE='...' npx tsx tooling/fetch-fleet-pass-at-k.ts --har passk4.har --sync-db
- *   npx tsx tooling/fetch-fleet-pass-at-k.ts --har passk4.har --project-id <uuid> --dry-run
  *
  * Options:
  *   --har           HAR capture from fleetai.com (Supabase apikey + team/project hints)
@@ -21,7 +21,7 @@
  *   --dry-run       Fetch only; do not write DB or file
  */
 import "dotenv/config";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -33,7 +33,7 @@ import {
   mergePassAtKOntoExtra,
   type FleetPassAtKResult,
 } from "@/lib/fleet-pass-at-k";
-import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
+import { resolveFleetAccessTokenFromCookie, resolveFleetCookieForTooling } from "@/lib/fleet-session-manager";
 
 function parseArgs(argv: string[]) {
   const out = {
@@ -63,11 +63,11 @@ function parseArgs(argv: string[]) {
   return out;
 }
 
-function loadCookie(cookieFile: string | null): string {
-  if (cookieFile) {
-    return readFileSync(path.resolve(cookieFile), "utf8").trim();
-  }
-  return process.env.FLEETAI_COOKIE?.trim() ?? "";
+async function loadCookie(cookieFile: string | null): Promise<string> {
+  return resolveFleetCookieForTooling({
+    cookie: process.env.FLEETAI_COOKIE?.trim() || null,
+    cookieFile,
+  });
 }
 
 function loadTeamIdFromCookie(cookie: string): string | null {
@@ -151,7 +151,7 @@ async function main() {
     );
   }
 
-  const cookie = loadCookie(args.cookieFile);
+  const cookie = await loadCookie(args.cookieFile);
   const config = {
     ...harConfig,
     teamId: args.teamId || loadTeamIdFromCookie(cookie) || harConfig.teamId,
@@ -159,10 +159,7 @@ async function main() {
   };
 
   const supabaseRef = new URL(harConfig.restBase).hostname.split(".")[0] ?? null;
-  const accessToken = resolveFleetAccessToken({
-    cookie,
-    supabaseRef,
-  });
+  const accessToken = resolveFleetAccessTokenFromCookie(cookie, supabaseRef);
 
   const clientOpts = { config, accessToken };
 

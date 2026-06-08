@@ -3,10 +3,15 @@ import type {
   SeniorReviewFlagReason,
   SeniorReviewFlagRow,
   SeniorReviewFlagStatus,
+  SeniorReviewFlagTask,
   SeniorReviewFlagWriterAggregate,
   SeniorReviewFlagsBucket,
   SeniorReviewFlagsSnapshot,
 } from "@/lib/senior-review-flags-types";
+import {
+  isTryoutsImportProject,
+  TRYOUTS_PROJECT_SLUG,
+} from "@/lib/task-project";
 
 const REASON_LABELS: Record<string, string> = {
   ai_generated: "AI generated",
@@ -49,7 +54,40 @@ function promptPreviewFromTask(task: Record<string, unknown>): string | null {
   return trimmed.length <= 320 ? trimmed : `${trimmed.slice(0, 319)}…`;
 }
 
-function normalizeTask(value: unknown): SeniorReviewFlagRow["task"] | null {
+function projectSlugFromName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  const slug = trimmed
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9_-]/g, "");
+  return slug || null;
+}
+
+function textIndicatesTryoutsProject(value: string | null | undefined): boolean {
+  const text = value?.trim().toLowerCase() ?? "";
+  if (!text) return false;
+  if (text === TRYOUTS_PROJECT_SLUG) return true;
+  return /\btryouts?\b/.test(text);
+}
+
+/**
+ * Exclude onboarding / tryout-cohort tasks.
+ * Fleet tryouts use cohort project names like "Fleet Tryouts June" (env may be quickbooks, etc.).
+ */
+export function isSeniorReviewFlagTryoutsTask(
+  task: Pick<SeniorReviewFlagTask, "projectKey" | "projectName">,
+): boolean {
+  if (isTryoutsImportProject(task.projectKey)) return true;
+  if (textIndicatesTryoutsProject(task.projectKey)) return true;
+  if (textIndicatesTryoutsProject(task.projectName)) return true;
+  const nameSlug = projectSlugFromName(task.projectName);
+  if (nameSlug === TRYOUTS_PROJECT_SLUG) return true;
+  if (nameSlug && /\btryouts?\b/.test(nameSlug.replace(/-/g, " "))) return true;
+  return false;
+}
+
+function normalizeTask(value: unknown): SeniorReviewFlagTask | null {
   if (!value || typeof value !== "object") return null;
   const task = value as Record<string, unknown>;
   const id = typeof task.id === "string" ? task.id : null;
@@ -57,11 +95,15 @@ function normalizeTask(value: unknown): SeniorReviewFlagRow["task"] | null {
 
   const target = task.task_project_target;
   let projectName: string | null = null;
+  let projectKey: string | null = null;
   if (target && typeof target === "object") {
     const project = (target as Record<string, unknown>).project;
     if (project && typeof project === "object") {
-      const name = (project as Record<string, unknown>).name;
+      const projectRow = project as Record<string, unknown>;
+      const name = projectRow.name;
       if (typeof name === "string" && name.trim()) projectName = name.trim();
+      const key = projectRow.project_key;
+      if (typeof key === "string" && key.trim()) projectKey = key.trim();
     }
   }
 
@@ -75,7 +117,7 @@ function normalizeTask(value: unknown): SeniorReviewFlagRow["task"] | null {
     }
   }
 
-  return {
+  const normalized: SeniorReviewFlagTask = {
     id,
     key: typeof task.key === "string" ? task.key : null,
     lifecycleStatus:
@@ -83,10 +125,15 @@ function normalizeTask(value: unknown): SeniorReviewFlagRow["task"] | null {
         ? task.task_lifecycle_status
         : null,
     projectName,
+    projectKey,
     envKey,
     promptPreview: promptPreviewFromTask(task),
     creator: readPerson(task.creator),
   };
+
+  if (isSeniorReviewFlagTryoutsTask(normalized)) return null;
+
+  return normalized;
 }
 
 export function normalizeSeniorReviewFlagRow(
@@ -146,11 +193,7 @@ function normalizeBucket(
   const flags = flagsRaw
     .map((item) => normalizeSeniorReviewFlagRow(item, status))
     .filter((item): item is SeniorReviewFlagRow => item != null);
-  const totalCount =
-    typeof row.totalCount === "number" && Number.isFinite(row.totalCount)
-      ? row.totalCount
-      : flags.length;
-  return { flags, totalCount };
+  return { flags, totalCount: flags.length };
 }
 
 export function normalizeSeniorReviewFlagsSnapshot(raw: unknown): SeniorReviewFlagsSnapshot | null {
@@ -171,6 +214,35 @@ export function normalizeSeniorReviewFlagsSnapshot(raw: unknown): SeniorReviewFl
     confirmed: normalizeBucket(row.confirmed, "confirmed"),
     dismissed: normalizeBucket(row.dismissed, "dismissed"),
   };
+}
+
+/** Prefer Fleet task key for offboarding links; fall back to eval task id. */
+export function offboardingRelevantTaskIdFromFlag(flag: SeniorReviewFlagRow): string {
+  const key = flag.task.key?.trim();
+  if (key) return key;
+  const taskId = flag.task.id?.trim();
+  if (taskId) return taskId;
+  return flag.taskId.trim();
+}
+
+export function collectSeniorReviewFlagTaskIdsForPerson(
+  snapshot: SeniorReviewFlagsSnapshot,
+  person: { id: string | null; email: string | null },
+  role: "task_author" | "qa_flagger",
+  statuses: SeniorReviewFlagStatus[] = ["pending", "confirmed", "dismissed"],
+): string[] {
+  const personKey = seniorReviewWriterStorageKey(person);
+  if (!personKey) return [];
+
+  const ids = new Set<string>();
+  for (const status of statuses) {
+    for (const flag of snapshot[status].flags) {
+      const flagPerson = role === "qa_flagger" ? flag.flagger : flag.task.creator;
+      if (seniorReviewWriterStorageKey(flagPerson) !== personKey) continue;
+      ids.add(offboardingRelevantTaskIdFromFlag(flag));
+    }
+  }
+  return [...ids];
 }
 
 export function fleetTaskUrl(taskKey: string | null, taskId: string): string {
@@ -215,12 +287,24 @@ function seniorReviewWriterKey(flag: SeniorReviewFlagRow): string | null {
 export function collectSeniorReviewFlagWriters(
   snapshot: SeniorReviewFlagsSnapshot,
   statuses: SeniorReviewFlagStatus[],
+  options?: { reasons?: SeniorReviewFlagReason[] },
 ): SeniorReviewFlagWriterAggregate[] {
+  const reasonFilter =
+    options?.reasons && options.reasons.length > 0
+      ? new Set(
+          options.reasons
+            .map((reason) => reason?.trim())
+            .filter((reason): reason is string => Boolean(reason)),
+        )
+      : null;
+
   const byKey = new Map<string, SeniorReviewFlagWriterAggregate>();
 
   for (const status of statuses) {
     const bucket = snapshot[status];
     for (const flag of bucket.flags) {
+      if (reasonFilter && !reasonFilter.has(flag.reason)) continue;
+
       const key = seniorReviewWriterKey(flag);
       if (!key) continue;
 
@@ -234,6 +318,7 @@ export function collectSeniorReviewFlagWriters(
           statuses: [],
           reasonLabels: [],
           taskKeys: [],
+          relevantTaskIds: [],
         };
         byKey.set(key, row);
       }
@@ -246,6 +331,10 @@ export function collectSeniorReviewFlagWriters(
       const taskKey = flag.task.key?.trim();
       if (taskKey && !row.taskKeys.includes(taskKey)) {
         row.taskKeys.push(taskKey);
+      }
+      const relevantTaskId = offboardingRelevantTaskIdFromFlag(flag);
+      if (relevantTaskId && !row.relevantTaskIds.includes(relevantTaskId)) {
+        row.relevantTaskIds.push(relevantTaskId);
       }
       if (!row.creatorId && flag.task.creator.id) {
         row.creatorId = flag.task.creator.id;

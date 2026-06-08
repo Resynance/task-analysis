@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
 import { fetchOffboardingUserRecentTasks } from "@/lib/offboarding-review-recent-tasks";
 
 const bodySchema = z.object({
-  cookie: z.string().trim().min(1),
   userId: z.string().trim().min(1),
   displayName: z.string().trim().nullable().optional(),
   email: z.string().trim().email().nullable().optional(),
+  relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 export async function POST(req: Request) {
@@ -20,18 +24,18 @@ export async function POST(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest();
     const result = await fetchOffboardingUserRecentTasks({
-      cookie: parsed.data.cookie,
+      cookie,
       userId: parsed.data.userId,
       displayName: parsed.data.displayName ?? null,
       email: parsed.data.email ?? null,
+      relevantTaskIds: parsed.data.relevantTaskIds,
     });
 
     return NextResponse.json(result);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to fetch recent tasks";
-    const status = message.includes("not configured") ? 503 : 500;
+    const { error: message, status } = fleetSessionErrorJson(error);
     return NextResponse.json({ error: message }, { status });
   }
 }

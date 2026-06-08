@@ -107,12 +107,23 @@ if (hits.length) {
 const keyRe =
   /(sk-ant-|sk_live|sk-[a-zA-Z0-9]{20,}|xox[baprs]-|ghp_[a-zA-Z0-9]{36}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]+PRIVATE KEY-----)/;
 const keyHits = [];
+const missingTracked = [];
 for (const f of files) {
   if (!/\.(ts|tsx|js|json|md|yml|yaml)$/.test(f)) continue;
   if (f.includes("node_modules") || f.includes(".next")) continue;
   const abs = path.join(root, f);
+  if (!fs.existsSync(abs)) {
+    missingTracked.push(f);
+    continue;
+  }
   const body = fs.readFileSync(abs, "utf8");
   if (keyRe.test(body)) keyHits.push(f);
+}
+if (missingTracked.length) {
+  console.log("\n⚠️ TRACKED FILES MISSING ON DISK (stage deletion with git rm):\n");
+  for (const f of missingTracked) console.log(` - ${f}`);
+  console.log("");
+  process.exit(4);
 }
 if (keyHits.length) {
   console.log("\n⚠️ Possible secret-like literals in tracked text files:\n");

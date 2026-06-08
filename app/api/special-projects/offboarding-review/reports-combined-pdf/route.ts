@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
 import { buildOffboardingUserCombinedReports } from "@/lib/offboarding-review-reports-combined";
 import { prisma } from "@/lib/prisma";
 
@@ -9,15 +13,21 @@ const requestSchema = z.object({
   userId: z.string().trim().min(1),
   email: z.string().trim().email().nullable().optional(),
   displayName: z.string().trim().min(1).nullable().optional(),
-  cookie: z.string().trim().optional(),
+  flagReason: z.string().trim().min(1).nullable().optional(),
+  flaggedTaskIds: z.array(z.string().trim().min(1)).optional(),
+  relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 async function handleCombinedReportsRequest(input: z.infer<typeof requestSchema>) {
+  const cookie = await resolveFleetCookieForRequest();
   const result = await buildOffboardingUserCombinedReports(prisma, {
     userId: input.userId,
     email: input.email ?? null,
     displayName: input.displayName ?? null,
-    cookie: input.cookie ?? null,
+    flagReason: input.flagReason ?? null,
+    flaggedTaskIds: input.flaggedTaskIds ?? [],
+    relevantTaskIds: input.relevantTaskIds ?? input.flaggedTaskIds ?? [],
+    cookie,
   });
 
   if ("error" in result) {
@@ -49,8 +59,7 @@ export async function POST(req: Request) {
     }
     return handleCombinedReportsRequest(parsed.data);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to build combined reports PDF.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error: message, status } = fleetSessionErrorJson(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

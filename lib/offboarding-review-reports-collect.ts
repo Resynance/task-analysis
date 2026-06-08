@@ -1,11 +1,19 @@
 import "server-only";
 
 import type { PrismaClient } from "@/generated/prisma/client";
-import { loadOffboardingAuthenticityPdfReport } from "@/lib/offboarding-review-authenticity-pdf";
+import {
+  resolveOffboardingAuthenticityPdfReportForExport,
+  resolveOffboardingPangramWriterAuthenticityPdfReportForExport,
+} from "@/lib/offboarding-review-authenticity-pdf-export";
 import { buildOffboardingSimilarityReportHtml } from "@/lib/offboarding-review-similarity-pdf";
 import { loadOffboardingSimilarityPdfReport } from "@/lib/offboarding-review-similarity-pdf-store";
 import { buildOffboardingTemplatingReportHtml } from "@/lib/offboarding-review-templating-pdf";
 import { loadOffboardingTemplatingPdfReport } from "@/lib/offboarding-review-templating-pdf-store";
+import { buildOffboardingFeedbackFollowThroughReportHtml } from "@/lib/offboarding-feedback-follow-through-pdf";
+import {
+  loadOffboardingFeedbackFollowThroughPdfInput,
+  loadOffboardingFeedbackFollowThroughPdfInputSync,
+} from "@/lib/offboarding-feedback-follow-through-pdf-data";
 import { buildOffboardingRecentTasksReportHtml } from "@/lib/offboarding-recent-tasks-pdf";
 import { loadOffboardingRecentTasksFeedbackAnalysis } from "@/lib/offboarding-recent-tasks-feedback-analysis-store";
 import { fetchOffboardingUserRecentTasks } from "@/lib/offboarding-review-recent-tasks";
@@ -18,8 +26,10 @@ import {
 
 export type OffboardingReportKind =
   | "authenticity"
+  | "pangram_writer_authenticity"
   | "similarity"
   | "templating"
+  | "feedback_follow_through"
   | "tasks"
   | "recent_tasks";
 
@@ -33,6 +43,12 @@ export type OffboardingUserReportsInput = {
   userId: string;
   email: string | null;
   displayName?: string | null;
+  /** Why the user was flagged for offboarding review (cover page). */
+  flagReason?: string | null;
+  /** Task keys/ids tied to the flag import (cover page). */
+  flaggedTaskIds?: string[];
+  /** Relevant task ids for authenticity/Pangram report resolution. */
+  relevantTaskIds?: string[];
   /** Fleet session cookie — loads prompt text for tasks not in the local library. */
   cookie?: string | null;
 };
@@ -44,23 +60,42 @@ function resolveDisplayName(
   return input.displayName?.trim() || fallback?.trim() || input.email?.trim() || null;
 }
 
-export function collectCachedAnalysisReportEntries(
+export async function collectCachedAnalysisReportEntries(
+  prisma: PrismaClient,
   input: OffboardingUserReportsInput,
-): OffboardingReportEntry[] {
+): Promise<OffboardingReportEntry[]> {
   const lookup = { userId: input.userId, email: input.email };
   const entries: OffboardingReportEntry[] = [];
+  const relevantTaskIds =
+    input.relevantTaskIds && input.relevantTaskIds.length > 0
+      ? input.relevantTaskIds
+      : input.flaggedTaskIds;
 
-  const authenticity = loadOffboardingAuthenticityPdfReport(lookup);
+  const authenticity = await resolveOffboardingAuthenticityPdfReportForExport(prisma, {
+    ...lookup,
+    cookie: input.cookie,
+    relevantTaskIds,
+  });
   if (authenticity) {
-    try {
-      entries.push({
-        kind: "authenticity",
-        filename: "authenticity-report.html",
-        html: renderOffboardingAuthenticityReportHtml(authenticity),
-      });
-    } catch {
-      /* Skip corrupt authenticity cache */
-    }
+    entries.push({
+      kind: "authenticity",
+      filename: "authenticity-report.html",
+      html: renderOffboardingAuthenticityReportHtml(authenticity),
+    });
+  }
+
+  const pangramWriterAuthenticity =
+    await resolveOffboardingPangramWriterAuthenticityPdfReportForExport(prisma, {
+      ...lookup,
+      cookie: input.cookie,
+      relevantTaskIds,
+    });
+  if (pangramWriterAuthenticity) {
+    entries.push({
+      kind: "pangram_writer_authenticity",
+      filename: "pangram-writer-authenticity-report.html",
+      html: renderOffboardingAuthenticityReportHtml(pangramWriterAuthenticity),
+    });
   }
 
   const similarity = loadOffboardingSimilarityPdfReport(lookup);
@@ -92,8 +127,42 @@ export function collectCachedAnalysisReportEntries(
   return entries;
 }
 
+async function collectFeedbackFollowThroughReportEntry(
+  input: OffboardingUserReportsInput,
+): Promise<OffboardingReportEntry | null> {
+  try {
+    let pdfInput = loadOffboardingFeedbackFollowThroughPdfInputSync({
+      userId: input.userId,
+      displayName: input.displayName ?? null,
+      email: input.email,
+    });
+
+    if (!pdfInput.sourceContext && input.cookie?.trim()) {
+      try {
+        pdfInput = await loadOffboardingFeedbackFollowThroughPdfInput({
+          userId: input.userId,
+          displayName: input.displayName ?? null,
+          email: input.email,
+          cookie: input.cookie,
+        });
+      } catch {
+        // Keep the sync result when Fleet context enrichment fails.
+      }
+    }
+
+    return {
+      kind: "feedback_follow_through",
+      filename: "feedback-follow-through-report.html",
+      html: buildOffboardingFeedbackFollowThroughReportHtml(pdfInput),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function collectRecentTasksReportEntry(
   input: OffboardingUserReportsInput,
+  options?: { omitFeedbackAnalysis?: boolean },
 ): Promise<OffboardingReportEntry | null> {
   const cookie = input.cookie?.trim();
   if (!cookie) return null;
@@ -110,10 +179,12 @@ async function collectRecentTasksReportEntry(
     const displayName =
       resolveDisplayName(input, result.displayName) ?? input.userId;
 
-    const feedbackAnalysis = loadOffboardingRecentTasksFeedbackAnalysis({
-      userId: input.userId,
-      email: input.email,
-    });
+    const feedbackAnalysis = options?.omitFeedbackAnalysis
+      ? null
+      : loadOffboardingRecentTasksFeedbackAnalysis({
+          userId: input.userId,
+          email: input.email,
+        });
 
     return {
       kind: "recent_tasks",
@@ -164,9 +235,16 @@ export async function collectOffboardingReportEntries(
   prisma: PrismaClient,
   input: OffboardingUserReportsInput,
 ): Promise<OffboardingReportEntry[]> {
-  const entries = collectCachedAnalysisReportEntries(input);
+  const entries = await collectCachedAnalysisReportEntries(prisma, input);
 
-  const recentTasks = await collectRecentTasksReportEntry(input);
+  const feedbackFollowThrough = await collectFeedbackFollowThroughReportEntry(input);
+  if (feedbackFollowThrough) {
+    entries.push(feedbackFollowThrough);
+  }
+
+  const recentTasks = await collectRecentTasksReportEntry(input, {
+    omitFeedbackAnalysis: Boolean(feedbackFollowThrough),
+  });
   if (recentTasks) {
     entries.push(recentTasks);
   }

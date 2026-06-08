@@ -2,8 +2,12 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { appendOffboardingReviewAddedUser } from "@/lib/offboarding-review-added-users";
 import { loadOffboardingReviewDashboard } from "@/lib/offboarding-review";
 import type { OffboardingReviewRoster } from "@/lib/offboarding-review-roster";
-import { collectSeniorReviewFlagWriters } from "@/lib/senior-review-flags-shared";
+import {
+  collectSeniorReviewFlagTaskIdsForPerson,
+  collectSeniorReviewFlagWriters,
+} from "@/lib/senior-review-flags-shared";
 import type {
+  SeniorReviewFlagReason,
   SeniorReviewFlagStatus,
   SeniorReviewFlagWriterAggregate,
   SeniorReviewFlagsOffboardingImportResult,
@@ -12,6 +16,7 @@ import type {
   SeniorReviewFlagsOffboardingImportSkipped,
   SeniorReviewFlagsOffboardingRoster,
   SeniorReviewFlagsSnapshot,
+  SeniorReviewFlagImportRole,
 } from "@/lib/senior-review-flags-types";
 import { loadUserLookupProfiles, type UserLookupProfile } from "@/lib/users-lookup";
 
@@ -59,6 +64,58 @@ function resolveProfileByIdentity(
   return null;
 }
 
+function importRoleFromLabel(roleLabel?: string): SeniorReviewFlagImportRole {
+  const label = roleLabel?.trim().toLowerCase() ?? "";
+  if (label.includes("qa") && label.includes("flag")) return "qa_flagger";
+  return "task_author";
+}
+
+const FEEDBACK_FOLLOW_THROUGH_INVESTIGATE_NOTE =
+  "Investigate: run feedback follow-through on flagged tasks and recent revision history.";
+
+function formatRelevantTaskIdsForNotes(taskIds: string[]): string | null {
+  if (taskIds.length === 0) return null;
+  const shown =
+    taskIds.length <= 6
+      ? taskIds.join(", ")
+      : `${taskIds.slice(0, 6).join(", ")} (+${taskIds.length - 6} more)`;
+  return `Flagged tasks: ${shown}.`;
+}
+
+function writerHasIgnoresQaFeedbackFlag(writer: SeniorReviewFlagWriterAggregate): boolean {
+  return writer.reasonLabels.some((label) =>
+    /repeatedly ignores qa feedback/i.test(label),
+  );
+}
+
+function personHasIgnoresQaFeedbackFlag(
+  snapshot: SeniorReviewFlagsSnapshot,
+  profile: UserLookupProfile,
+  statuses: SeniorReviewFlagStatus[],
+): boolean {
+  const id = profile.id.trim().toLowerCase();
+  const email = profile.email?.trim().toLowerCase();
+  for (const status of statuses) {
+    for (const flag of snapshot[status].flags) {
+      if (flag.reason !== "repeatedly_ignores_qa_feedback") continue;
+      const creatorId = flag.task.creator.id?.trim().toLowerCase();
+      const creatorEmail = flag.task.creator.email?.trim().toLowerCase();
+      if ((creatorId && creatorId === id) || (email && creatorEmail === email)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function withFeedbackFollowThroughInvestigateNote(
+  notes: string,
+  include: boolean,
+): string {
+  if (!include) return notes;
+  return `${notes} ${FEEDBACK_FOLLOW_THROUGH_INVESTIGATE_NOTE}`;
+}
+
 function buildImportNotes(
   writer: SeniorReviewFlagWriterAggregate,
   snapshot: SeniorReviewFlagsSnapshot,
@@ -68,18 +125,39 @@ function buildImportNotes(
     writer.reasonLabels.length <= 4
       ? writer.reasonLabels.join("; ")
       : `${writer.reasonLabels.slice(0, 4).join("; ")} (+${writer.reasonLabels.length - 4} more)`;
-  return [
+  const taskPart = formatRelevantTaskIdsForNotes(writer.relevantTaskIds);
+  const base = [
     `Senior review flags import: ${writer.flagCount} flag${writer.flagCount === 1 ? "" : "s"} (${statusPart}).`,
     `Reasons: ${reasons}.`,
+    taskPart,
     `Snapshot ${snapshot.fetchedAtIso}.`,
-  ].join(" ");
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" ");
+  return withFeedbackFollowThroughInvestigateNote(
+    base,
+    writerHasIgnoresQaFeedbackFlag(writer),
+  );
 }
 
 function buildPersonImportNotes(
   snapshot: SeniorReviewFlagsSnapshot,
   roleLabel: string,
+  relevantTaskIds: string[],
+  includeFeedbackFollowThroughInvestigate: boolean,
 ): string {
-  return `Senior review flags import (${roleLabel}). Snapshot ${snapshot.fetchedAtIso}.`;
+  const taskPart = formatRelevantTaskIdsForNotes(relevantTaskIds);
+  const base = [
+    `Senior review flags import (${roleLabel}).`,
+    taskPart,
+    `Snapshot ${snapshot.fetchedAtIso}.`,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" ");
+  return withFeedbackFollowThroughInvestigateNote(
+    base,
+    includeFeedbackFollowThroughInvestigate,
+  );
 }
 
 function findWriterAggregate(
@@ -104,6 +182,7 @@ async function importProfileToRoster(input: {
   roster: OffboardingReviewRoster;
   onDashboard: Set<string>;
   notes: string;
+  relevantTaskIds: string[];
 }): Promise<
   | { kind: "imported"; row: SeniorReviewFlagsOffboardingImportRow }
   | { kind: "already_on_dashboard"; row: SeniorReviewFlagsOffboardingImportRow }
@@ -114,6 +193,7 @@ async function importProfileToRoster(input: {
     displayName: profile.fullName,
     email: profile.email,
     flagCount: 0,
+    relevantTaskIds: input.relevantTaskIds,
   };
 
   if (input.onDashboard.has(profile.id.toLowerCase())) {
@@ -126,6 +206,7 @@ async function importProfileToRoster(input: {
       email: profile.email?.toLowerCase() ?? null,
       displayName: profile.fullName,
       notes: input.notes,
+      relevantTaskIds: input.relevantTaskIds,
     },
     input.roster,
   );
@@ -178,6 +259,7 @@ function importWriterAggregate(
       displayName: profile.fullName,
       email: profile.email,
       flagCount: writer.flagCount,
+      relevantTaskIds: writer.relevantTaskIds,
     };
 
     if (onDashboard.has(profile.id.toLowerCase())) {
@@ -191,6 +273,7 @@ function importWriterAggregate(
         email: profile.email?.toLowerCase() ?? null,
         displayName: profile.fullName,
         notes: buildImportNotes(writer, snapshot),
+        relevantTaskIds: writer.relevantTaskIds,
       },
       roster,
     );
@@ -251,13 +334,26 @@ export async function importSeniorReviewFlagPersonToOffboarding(
   );
 
   const statuses = input.statuses ?? DEFAULT_IMPORT_STATUSES;
+  const importRole = importRoleFromLabel(input.roleLabel);
   const writers = collectSeniorReviewFlagWriters(input.snapshot, statuses);
   const writer = findWriterAggregate(writers, { creatorId, email });
+  const relevantTaskIds = writer
+    ? writer.relevantTaskIds
+    : collectSeniorReviewFlagTaskIdsForPerson(
+        input.snapshot,
+        { id: profile.id, email: profile.email },
+        importRole,
+        statuses,
+      );
+  const roleLabel =
+    input.roleLabel ?? (input.roster === "qa_feedback" ? "QA flagger" : "task author");
   const notes = writer
     ? buildImportNotes({ ...writer, flagCount: writer.flagCount }, input.snapshot)
     : buildPersonImportNotes(
         input.snapshot,
-        input.roleLabel ?? (input.roster === "qa_feedback" ? "QA flagger" : "task author"),
+        roleLabel,
+        relevantTaskIds,
+        personHasIgnoresQaFeedbackFlag(input.snapshot, profile, statuses),
       );
 
   const outcome = await importProfileToRoster({
@@ -265,18 +361,27 @@ export async function importSeniorReviewFlagPersonToOffboarding(
     roster: input.roster,
     onDashboard,
     notes,
+    relevantTaskIds,
   });
 
   if (outcome.kind === "already_on_dashboard") {
     return {
       kind: "already_on_dashboard",
-      row: { ...outcome.row, flagCount: writer?.flagCount ?? 0 },
+      row: {
+        ...outcome.row,
+        flagCount: writer?.flagCount ?? 0,
+        relevantTaskIds,
+      },
       roster: input.roster,
     };
   }
   return {
     kind: "imported",
-    row: { ...outcome.row, flagCount: writer?.flagCount ?? 0 },
+    row: {
+      ...outcome.row,
+      flagCount: writer?.flagCount ?? 0,
+      relevantTaskIds,
+    },
     roster: input.roster,
   };
 }
@@ -308,10 +413,13 @@ export async function importSeniorReviewFlagWritersToOffboarding(
     snapshot: SeniorReviewFlagsSnapshot;
     statuses: SeniorReviewFlagStatus[];
     roster?: SeniorReviewFlagsOffboardingRoster;
+    reasons?: SeniorReviewFlagReason[];
   },
 ): Promise<SeniorReviewFlagsOffboardingImportResult> {
   const roster = input.roster ?? "task_writers";
-  const writers = collectSeniorReviewFlagWriters(input.snapshot, input.statuses);
+  const writers = collectSeniorReviewFlagWriters(input.snapshot, input.statuses, {
+    reasons: input.reasons,
+  });
   const profiles = loadUserLookupProfiles();
   const profileById = new Map(profiles.map((p) => [p.id.toLowerCase(), p]));
   const profileByEmail = new Map(

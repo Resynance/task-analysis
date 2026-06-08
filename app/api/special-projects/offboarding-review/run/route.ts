@@ -7,6 +7,7 @@ const requestSchema = z.object({
   userId: z.string().trim().min(1),
   email: z.string().trim().email().nullable().optional(),
   mode: z.enum(["authenticity", "similarity", "templating", "both"]).default("both"),
+  relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 export async function POST(req: Request) {
@@ -24,6 +25,7 @@ export async function POST(req: Request) {
       userId: parsed.data.userId,
       email: parsed.data.email ?? null,
       mode: parsed.data.mode,
+      relevantTaskIds: parsed.data.relevantTaskIds,
     });
     return NextResponse.json({ snapshot });
   } catch (error) {

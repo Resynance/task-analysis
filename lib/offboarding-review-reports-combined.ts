@@ -49,6 +49,8 @@ export async function buildOffboardingUserCombinedReports(
       userId: input.userId,
       email: input.email,
       displayName,
+      flagReason: input.flagReason ?? null,
+      flaggedTaskIds: input.flaggedTaskIds ?? [],
       sections,
     }),
     generatedAtIso,

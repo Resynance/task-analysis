@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildOffboardingCombinedReportsHtml,
   extractReportDocumentParts,
@@ -28,7 +28,16 @@ vi.mock("@/lib/offboarding-user-tasks-pdf-data", () => ({
   }),
 }));
 
+vi.mock("@/lib/offboarding-review-authenticity-pdf-export", () => ({
+  resolveOffboardingAuthenticityPdfReportForExport: vi.fn(),
+  resolveOffboardingPangramWriterAuthenticityPdfReportForExport: vi.fn(),
+}));
+
 import { loadOffboardingUserTasksPdfInput } from "@/lib/offboarding-user-tasks-pdf-data";
+import {
+  resolveOffboardingAuthenticityPdfReportForExport,
+  resolveOffboardingPangramWriterAuthenticityPdfReportForExport,
+} from "@/lib/offboarding-review-authenticity-pdf-export";
 import { fetchOffboardingUserRecentTasks } from "@/lib/offboarding-review-recent-tasks";
 import { loadOffboardingRecentTasksFeedbackAnalysis } from "@/lib/offboarding-recent-tasks-feedback-analysis-store";
 import { collectOffboardingReportEntries } from "@/lib/offboarding-review-reports-collect";
@@ -47,6 +56,13 @@ function makeTaskRow(index: number) {
 }
 
 describe("offboarding combined reports", () => {
+  beforeEach(() => {
+    vi.mocked(resolveOffboardingAuthenticityPdfReportForExport).mockResolvedValue(null);
+    vi.mocked(resolveOffboardingPangramWriterAuthenticityPdfReportForExport).mockResolvedValue(
+      null,
+    );
+  });
+
   it("extracts body content and strips per-report print hints", () => {
     const html = `<!DOCTYPE html><html><head><style>body { margin: 0; }</style></head><body>
       <h1>Report</h1>
@@ -145,14 +161,66 @@ describe("offboarding combined reports", () => {
     expect(html).toContain("Save as PDF");
   });
 
-  it("returns an empty list when no cached analysis reports exist", () => {
-    const entries = collectCachedAnalysisReportEntries({
+  it("includes flag reason and flagged tasks on the cover page", () => {
+    const html = buildOffboardingCombinedReportsHtml({
+      generatedAtIso: "2026-05-31T12:00:00.000Z",
+      userId: "user-1",
+      email: "alex@example.com",
+      displayName: "Alex Example",
+      flagReason: "AI generated",
+      flaggedTaskIds: ["TASK-foo", "TASK-bar"],
+      sections: [
+        {
+          filename: "similarity-report.html",
+          label: offboardingReportEntryLabel("similarity-report.html"),
+          html: `<!DOCTYPE html><html><body><h1>Similarity</h1></body></html>`,
+        },
+      ],
+    });
+
+    expect(html).toContain("Flag reason");
+    expect(html).toContain("AI generated");
+    expect(html).toContain("Included flagged tasks (2)");
+    expect(html).toContain("TASK-foo");
+    expect(html).toContain("TASK-bar");
+  });
+
+  it("returns an empty list when no cached analysis reports exist", async () => {
+    const entries = await collectCachedAnalysisReportEntries({} as never, {
       userId: "00000000-0000-0000-0000-000000000000",
       email: "missing-user@example.com",
       displayName: "Missing User",
     });
 
     expect(entries).toEqual([]);
+  });
+
+  it("includes Pangram writer authenticity when cached", async () => {
+    vi.mocked(resolveOffboardingPangramWriterAuthenticityPdfReportForExport).mockResolvedValue({
+      generatedAtIso: "2026-01-01T00:00:00.000Z",
+      provider: "pangram",
+      reportVariant: "pangram_writer",
+      pangramWriterMeta: { usedProductionOnly: true, maxTasks: 10 },
+      summary: {
+        total: 1,
+        highProbabilityScore: 70,
+        aiGeneratedHighProbabilityCount: 0,
+        overallRisk: "low",
+        rationale: "All tasks scored below threshold.",
+      },
+      tasks: [],
+    });
+
+    const entries = await collectCachedAnalysisReportEntries({} as never, {
+      userId: "user-1",
+      email: "alex@example.com",
+      displayName: "Alex Example",
+    });
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.kind).toBe("pangram_writer_authenticity");
+    expect(entries[0]?.filename).toBe("pangram-writer-authenticity-report.html");
+    expect(entries[0]?.html).toContain("Offboarding Pangram authenticity report (task writers)");
   });
 
   it("includes recent-tasks.html when a Fleet cookie is provided", async () => {
@@ -213,11 +281,19 @@ describe("offboarding combined reports", () => {
       cookie: "fleet-session=abc",
     });
 
+    const feedbackFollowThrough = entries.find(
+      (entry) => entry.kind === "feedback_follow_through",
+    );
+    expect(feedbackFollowThrough?.filename).toBe("feedback-follow-through-report.html");
+    expect(feedbackFollowThrough?.html).toContain("Revision feedback follow-through");
+    expect(feedbackFollowThrough?.html).toContain(
+      "Expert generally addressed revision feedback.",
+    );
+
     const recentTasks = entries.find((entry) => entry.kind === "recent_tasks");
     expect(recentTasks?.filename).toBe("recent-tasks.html");
     expect(recentTasks?.html).toContain("TASK-1");
-    expect(recentTasks?.html).toContain("Feedback follow-through analysis");
-    expect(recentTasks?.html).toContain("Expert generally addressed revision feedback.");
+    expect(recentTasks?.html).not.toContain("Feedback follow-through analysis");
   });
 
   it("places full tasks last and limits to the most recent 40", async () => {

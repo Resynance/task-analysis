@@ -5,7 +5,6 @@ import {
   downloadOffboardingQaProvidedFeedbackPdf,
   type OffboardingQaProvidedFeedbackPdfInput,
 } from "@/lib/offboarding-qa-provided-feedback-pdf";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import { parseOffboardingFetchJson } from "@/lib/offboarding-review-fetch";
 import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
 
@@ -34,15 +33,12 @@ export const OffboardingReviewExportFeedbackPdf = forwardRef<
     setLoading(true);
     setError("");
     try {
-      const cookie =
-        sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY)?.trim() ?? "";
       const res = await fetch(
         "/api/special-projects/offboarding-review/provided-feedback-pdf",
         {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            cookie: cookie || undefined,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName ?? null,
             email: user.csvEmail ?? null,
@@ -88,7 +84,7 @@ export const OffboardingReviewExportFeedbackPdf = forwardRef<
           disabled={!user.userId || loading}
           onClick={() => void handleExport()}
           className="rounded-full border border-violet-800/70 bg-violet-950/30 px-3 py-1.5 text-xs font-medium text-violet-100 transition hover:border-violet-500/80 disabled:cursor-not-allowed disabled:opacity-50"
-          title="Printable PDF of all QA feedback this reviewer authored on others' tasks. Includes task prompts and whether another reviewer left feedback afterward (requires Fleet session cookie)."
+          title="Printable PDF of all QA feedback this reviewer authored on others' tasks. Includes task prompts and whether another reviewer left feedback afterward (requires server Fleet session via npm run fleet:login)."
         >
           {loading ? "Building PDF…" : "Export feedback PDF"}
         </button>

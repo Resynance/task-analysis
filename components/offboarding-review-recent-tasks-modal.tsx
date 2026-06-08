@@ -2,7 +2,6 @@
 
 import {
   forwardRef,
-  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -11,7 +10,6 @@ import {
   downloadOffboardingRecentTasksPdf,
   type OffboardingRecentTasksPdfInput,
 } from "@/lib/offboarding-recent-tasks-pdf";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
 import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
 import type { FleetRecentTaskSummary } from "@/lib/fleet-user-recent-tasks";
 import type { FleetRecentTaskTimelineEntry } from "@/lib/fleet-recent-task-timeline";
@@ -237,7 +235,6 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
   Props
 >(function OffboardingReviewRecentTasksModal({ user, hideTrigger = false }, ref) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -247,15 +244,6 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
     useState<RecentTaskFeedbackAnalysisResponse | null>(null);
 
   const displayName = user.matchedDisplayName ?? user.csvName ?? "User";
-
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY);
-      if (saved) setCookie(saved);
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   function openModal(): void {
     setError("");
@@ -291,21 +279,11 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
 
   async function handleFetch(): Promise<void> {
     if (!user.userId) return;
-    const trimmedCookie = cookie.trim();
-    if (!trimmedCookie) {
-      setError("Paste your fleetai.com session cookie first.");
-      return;
-    }
 
     setLoading(true);
     setError("");
     setResult(null);
     setFeedbackAnalysis(null);
-    try {
-      sessionStorage.setItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY, trimmedCookie);
-    } catch {
-      /* ignore */
-    }
 
     try {
       const res = await fetch(
@@ -314,10 +292,12 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie: trimmedCookie,
             userId: user.userId,
             displayName: user.matchedDisplayName ?? user.csvName,
             email: user.csvEmail,
+            ...(user.relevantTaskIds.length > 0
+              ? { relevantTaskIds: user.relevantTaskIds }
+              : {}),
           }),
         },
       );
@@ -442,7 +422,8 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
                 <p className="mt-2 text-xs text-zinc-500">
                   Loads the user&apos;s 10 most recent production Fleet tasks with
                   every prompt version and QA feedback interleaved in chronological
-                  order.
+                  order. Live Fleet calls use the server session saved via{" "}
+                  <code className="text-zinc-400">npm run fleet:login</code>.
                 </p>
               </div>
               <form method="dialog" className="shrink-0">
@@ -458,19 +439,6 @@ export const OffboardingReviewRecentTasksModal = forwardRef<
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            <label className="flex flex-col gap-1.5 text-sm text-zinc-400">
-              <span>Session cookie</span>
-              <textarea
-                value={cookie}
-                onChange={(e) => setCookie(e.target.value)}
-                rows={3}
-                placeholder="sb-…-auth-token=…; current-team-id=…"
-                autoComplete="off"
-                disabled={loading}
-                className="font-[family-name:var(--font-mono)] rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-violet-700/80 focus:outline-none disabled:opacity-50"
-              />
-            </label>
-
             <div className="flex flex-wrap items-start gap-2">
               <button
                 type="button"

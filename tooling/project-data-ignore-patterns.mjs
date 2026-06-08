@@ -53,6 +53,10 @@ export const projectDataDenyPatterns = [
     msg: "projects recent-tasks-feedback-analysis.json",
   },
   {
+    re: /^projects\/[^/]+\/feedback-follow-through-context\.json$/,
+    msg: "projects feedback-follow-through-context.json",
+  },
+  {
     re: /^projects\/[^/]+\/qa-feedback-conflicts-analysis\.json$/,
     msg: "projects qa-feedback-conflicts-analysis.json",
   },
@@ -84,6 +88,9 @@ export const projectDataDenyPatterns = [
   { re: /^projects\/.*\.log$/i, msg: "projects log file" },
   { re: /^projects\/.*\/\.env/i, msg: "projects env file" },
   { re: /^projects\/.*\/\.fleet_cookie/i, msg: "projects session cookie scratch" },
+  { re: /^projects\/\.fleet-session\.json$/i, msg: "Fleet session store" },
+  { re: /^projects\/\.fleet-chrome-profile\//, msg: "Fleet browser login profile" },
+  { re: /^projects\/\.fleet-browser-profile\//, msg: "Fleet browser login profile (legacy)" },
   { re: /^projects\/.*\/\.portal_cookie/i, msg: "projects portal cookie scratch" },
   { re: /^projects\/.*\/tasks_\.json$/i, msg: "projects tasks_*.json export" },
   { re: /^projects\/.*\/tasks_[^/]+\.json$/i, msg: "projects tasks_*.json export" },

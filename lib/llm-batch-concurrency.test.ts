@@ -10,6 +10,8 @@ function cfg(
     provider: partial.provider,
     openrouterBaseUrl: "",
     openrouterModel: "",
+    openrouterProviderOrder: [],
+    openrouterProviderAllowFallbacks: false,
     openrouterApiKey: null,
     lmstudioBaseUrl: "",
     lmstudioModel: "",

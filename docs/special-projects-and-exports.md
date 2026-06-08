@@ -94,4 +94,6 @@ Archive default: `weekly-slack-summary/slackdump-archive/slackdump.sqlite` (fall
 
 **On disk:** `projects/offboarding-review/flagged-workers.csv`, `added-users.json`, `fleet-api-config.json`, `fleet-tasks/`, results snapshots.
 
-**Code:** `lib/offboarding-review*.ts`, `components/offboarding-review-dashboard.tsx`, APIs under `app/api/special-projects/offboarding-review/`.
+**Roster compare (CSV export):** Export the Google Sheet as CSV, upload on the task-writers dashboard (**Compare sheet export**), and review missing users, dashboard-only users, and field diffs vs the live roster (CSV + manual adds + saved statuses). **Only on dashboard** rows can be copied or downloaded as CSV for pasting into the sheet. Optional **Apply merge** writes changes to `flagged-workers.csv` / `user-statuses.json`. CLI: `npm run offboarding:compare-roster -- --csv export.csv`; write only-on-dashboard rows: `--out-only-on-dashboard path.csv`; apply: `npm run offboarding:sync-roster -- --csv export.csv --apply`.
+
+**Code:** `lib/offboarding-review*.ts`, `lib/offboarding-review-roster-sync.ts`, `components/offboarding-review-dashboard.tsx`, APIs under `app/api/special-projects/offboarding-review/`.

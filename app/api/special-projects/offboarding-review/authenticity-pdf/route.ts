@@ -1,60 +1,43 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
-import { analyzeOffboardingAuthenticityExtended } from "@/lib/offboarding-review-pangram-authenticity";
 import {
-  buildAuthenticityPdfInputFromPangramAnalysis,
-  isOffboardingAuthenticityPdfInput,
-  loadOffboardingAuthenticityPdfReportEnriched,
-  saveOffboardingAuthenticityPdfReport,
-} from "@/lib/offboarding-review-authenticity-pdf";
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
+import {
+  resolveOffboardingAuthenticityPdfReportForExport,
+} from "@/lib/offboarding-review-authenticity-pdf-export";
 import { prisma } from "@/lib/prisma";
+
+export const runtime = "nodejs";
 
 const requestSchema = z.object({
   userId: z.string().trim().min(1),
   email: z.string().trim().email().nullable().optional(),
-  /** Fleet session cookie — POST body only (never query string; cookies are too large for URLs). */
-  cookie: z.string().trim().optional(),
+  relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 async function loadAuthenticityPdfReport(input: {
   userId: string;
   email: string | null;
-  cookie?: string | null;
+  cookie: string;
+  relevantTaskIds?: string[];
 }) {
-  const lookup = { userId: input.userId, email: input.email };
-
-  let report = await loadOffboardingAuthenticityPdfReportEnriched(prisma, lookup, {
-    persist: true,
-  });
-  if (report && isOffboardingAuthenticityPdfInput(report)) {
-    return report;
-  }
-
-  const analysis = await analyzeOffboardingAuthenticityExtended(prisma, {
+  const report = await resolveOffboardingAuthenticityPdfReportForExport(prisma, {
     userId: input.userId,
-    cookie: input.cookie ?? null,
-    maxTasks: OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS,
+    email: input.email,
+    cookie: input.cookie,
+    relevantTaskIds: input.relevantTaskIds,
   });
-
-  if (analysis.loadError) {
-    return NextResponse.json({ error: analysis.loadError }, { status: 500 });
-  }
-  if (analysis.llmError) {
-    return NextResponse.json({ error: analysis.llmError }, { status: 500 });
-  }
-  if (analysis.tasks.length === 0) {
+  if (!report) {
     return NextResponse.json(
       {
         error:
-          "No QA-reviewed tasks with prompt text found for this user. Run Get My Tasks first.",
+          "No authenticity report found for this user. Run Generate all reports first.",
       },
       { status: 404 },
     );
   }
-
-  report = buildAuthenticityPdfInputFromPangramAnalysis(analysis, undefined, "extended");
-  await saveOffboardingAuthenticityPdfReport(lookup, report);
   return report;
 }
 
@@ -72,17 +55,19 @@ export async function GET(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest();
     const result = await loadAuthenticityPdfReport({
       userId: parsed.data.userId,
       email: parsed.data.email ?? null,
+      cookie,
+      relevantTaskIds: parsed.data.relevantTaskIds,
     });
 
     if (result instanceof NextResponse) return result;
     return NextResponse.json({ report: result });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to load authenticity PDF report";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error: message, status } = fleetSessionErrorJson(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
@@ -97,17 +82,18 @@ export async function POST(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest();
     const result = await loadAuthenticityPdfReport({
       userId: parsed.data.userId,
       email: parsed.data.email ?? null,
-      cookie: parsed.data.cookie ?? null,
+      cookie,
+      relevantTaskIds: parsed.data.relevantTaskIds,
     });
 
     if (result instanceof NextResponse) return result;
     return NextResponse.json({ report: result });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to load authenticity PDF report";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error: message, status } = fleetSessionErrorJson(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

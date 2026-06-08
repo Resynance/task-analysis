@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { MentorshipCrossPodPanel } from "@/components/mentorship-cross-pod-panel";
 import { MentorshipDeletePodButton } from "@/components/mentorship-delete-pod-button";
+import { MentorshipFleetDataSyncPanel } from "@/components/mentorship-fleet-data-sync-panel";
 import { MentorshipNewPodModal } from "@/components/mentorship-new-pod-modal";
 import { MentorshipSlackRefreshButton } from "@/components/mentorship-slack-refresh-button";
 import { MentorshipSlackRefreshPanel } from "@/components/mentorship-slack-refresh-panel";
 import { loadCrossPodAnalysisSavedPayload } from "@/lib/mentorship-cross-pod-load";
+import { loadMentorshipProgramFleetSyncTargets } from "@/lib/mentorship-program-fleet-sync-load";
 import { prisma } from "@/lib/prisma";
 import type { Metadata } from "next";
 
@@ -25,7 +27,7 @@ export default async function MentorshipPage({
       ? sp.crossPodError.trim()
       : null;
 
-  const [pods, crossPodRow] = await Promise.all([
+  const [pods, crossPodRow, programFleetSyncTargets] = await Promise.all([
     prisma.mentorshipPod.findMany({
       orderBy: { updatedAt: "desc" },
       include: {
@@ -35,6 +37,7 @@ export default async function MentorshipPage({
     prisma.mentorshipCrossPodAnalysis.findUnique({
       where: { id: "latest" },
     }),
+    loadMentorshipProgramFleetSyncTargets(prisma),
   ]);
 
   const crossPodPayload = crossPodRow
@@ -109,6 +112,17 @@ export default async function MentorshipPage({
           </ul>
         )}
       </section>
+
+      {pods.length > 0 ? (
+        <MentorshipFleetDataSyncPanel
+          targets={programFleetSyncTargets}
+          title="Fleet data sync (all pods)"
+          subtitle="Optional — pull tasks and QA feedback from Fleet for every member across all pods"
+          buttonLabel="Sync tasks & feedback for all pods"
+          runningLabel="Syncing all pod members…"
+          showPodNames
+        />
+      ) : null}
 
       <MentorshipSlackRefreshPanel />
 

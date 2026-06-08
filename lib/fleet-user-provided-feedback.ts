@@ -4,6 +4,7 @@ import { FLEET_TASK_PROJECT_TARGET_SCENARIO_SELECT } from "@/lib/fleet-task-scen
 import {
   promptQualityRatingFromFeedbackData,
   rejectionReasonFromFeedbackData,
+  stringFieldFromFeedbackData,
   type FleetTaskFeedbackItem,
 } from "@/lib/fleet-recent-task-timeline";
 
@@ -141,6 +142,9 @@ export function flattenUserProvidedQaFeedbackRow(
     createdBy: row.created_by?.trim() ? row.created_by.trim() : null,
     rejectionReasonLabel: rejectionReasonFromFeedbackData(row.feedback_data),
     promptQualityRating: promptQualityRatingFromFeedbackData(row.feedback_data),
+    attemptedActions: stringFieldFromFeedbackData(row.feedback_data, "attempted_actions"),
+    taskFeedbackDetail: stringFieldFromFeedbackData(row.feedback_data, "task_feedback"),
+    generalFeedback: stringFieldFromFeedbackData(row.feedback_data, "general_feedback"),
   };
 
   const taskEmbed = firstEmbed(row.eval_tasks);

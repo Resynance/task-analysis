@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { OffboardingReviewDashboard } from "@/components/offboarding-review-dashboard";
+import { OffboardingReviewFlagTaskIdsBackfill } from "@/components/offboarding-review-flag-task-ids-backfill";
+import { OffboardingReviewRosterComparePanel } from "@/components/offboarding-review-roster-compare-panel";
 import { loadOffboardingReviewDashboard } from "@/lib/offboarding-review";
 import { loadOffboardingReviewSlackArchiveStatus } from "@/lib/offboarding-review-slackdump";
 import { offboardingReviewDashboardCounts, partitionOffboardingReviewUsers } from "@/lib/offboarding-review-workflow-status";
@@ -68,7 +70,10 @@ export default async function OffboardingReviewPage() {
         <p className="mt-3 font-[family-name:var(--font-mono)] text-xs text-zinc-500">
           Source CSV: {data.csvPath}
         </p>
+        <OffboardingReviewFlagTaskIdsBackfill roster="task_writers" />
       </section>
+
+      <OffboardingReviewRosterComparePanel roster="task_writers" />
 
       <OffboardingReviewDashboard
         initialUsers={active}

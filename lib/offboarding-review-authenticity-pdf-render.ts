@@ -10,7 +10,10 @@ import {
   offboardingPangramTaskAiScore,
 } from "@/lib/offboarding-review-authenticity-summary";
 import type { UserTaskAuthenticityPdfInput } from "@/lib/user-task-authenticity-pdf";
-import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
+import {
+  OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS,
+  OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS,
+} from "@/lib/offboarding-review-shared";
 import {
   TASK_LIFECYCLE_UNSET_QUERY,
   taskLifecycleFilterShortLabel,
@@ -18,13 +21,17 @@ import {
 
 type Risk = "low" | "medium" | "high";
 
-export type OffboardingAuthenticityReportVariant = "standard" | "extended";
+export type OffboardingAuthenticityReportVariant = "standard" | "extended" | "pangram_writer";
 
 export type OffboardingAuthenticityPdfInput = {
   generatedAtIso: string;
   provider: "openrouter" | "pangram" | "pangram+openrouter";
   reportVariant?: OffboardingAuthenticityReportVariant;
   llmModel?: string | null;
+  pangramWriterMeta?: {
+    usedProductionOnly: boolean;
+    maxTasks: number;
+  };
   summary: {
     total: number;
     highProbabilityScore: number;
@@ -47,8 +54,9 @@ export function isOffboardingAuthenticityPdfInput(
   );
 }
 
-function escapeHtml(value: string): string {
-  return value
+function escapeHtml(value: string | null | undefined): string {
+  if (value == null) return "";
+  return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -86,18 +94,29 @@ function riskFromScore(score: number): Risk {
   return "low";
 }
 
-function countTasksByRating(tasks: OffboardingAuthenticityTask[]): Record<Risk, number> {
+function countTasksByRating(
+  tasks: OffboardingAuthenticityTask[],
+  input: OffboardingAuthenticityPdfInput,
+): Record<Risk, number> {
   const counts: Record<Risk, number> = { low: 0, medium: 0, high: 0 };
+  const usePangramScore = input.reportVariant === "pangram_writer";
   for (const task of tasks) {
-    counts[riskFromScore(offboardingAuthenticityTaskAiScore(task))] += 1;
+    const score = usePangramScore
+      ? offboardingPangramTaskAiScore(task)
+      : offboardingAuthenticityTaskAiScore(task);
+    counts[riskFromScore(score)] += 1;
   }
   return counts;
 }
 
 function buildRatingSummaryHtml(input: OffboardingAuthenticityPdfInput): string {
-  const counts = countTasksByRating(input.tasks);
+  const counts = countTasksByRating(input.tasks, input);
   const total = input.tasks.length;
   const threshold = input.summary.highProbabilityScore;
+  const isPangramWriter = input.reportVariant === "pangram_writer";
+  const scoreBandLabel = isPangramWriter
+    ? "Pangram AI-generated score bands"
+    : "LLM AI-generated score bands";
 
   const cards = (["high", "medium", "low"] as const)
     .map((risk) => {
@@ -116,7 +135,7 @@ function buildRatingSummaryHtml(input: OffboardingAuthenticityPdfInput): string 
 
   return `<section class="rating-summary-section">
     <h2>Rating summary</h2>
-    <p class="meta">${total} task${total === 1 ? "" : "s"} reviewed · LLM AI-generated score bands: low &lt;40, medium 40–69, high ≥${threshold}</p>
+    <p class="meta">${total} task${total === 1 ? "" : "s"} reviewed · ${escapeHtml(scoreBandLabel)}: low &lt;40, medium 40–69, high ≥${threshold}</p>
     <div class="rating-summary">${cards}</div>
     <p><strong>Overall:</strong> ${escapeHtml(input.summary.overallRisk)} — ${escapeHtml(input.summary.rationale)}</p>
   </section>`;
@@ -139,10 +158,14 @@ function buildLlmTaskSections(task: OffboardingAuthenticityTask): string {
         task.llm.ai_generated_rationale.trim(),
       )}</p>`
     : "";
-  const aiEvidence = task.llm.ai_generated_evidence.length
+  const aiEvidence = task.llm.ai_generated_evidence?.length
     ? `<p><strong>LLM AI-generated evidence</strong></p>${listHtml(task.llm.ai_generated_evidence)}`
     : "";
-  const llmRationale = `<p><strong>LLM rationale:</strong> ${escapeHtml(task.llm.rationale)}</p>${listHtml(task.llm.evidence)}`;
+  const llmRationale = task.llm.rationale?.trim()
+    ? `<p><strong>LLM rationale:</strong> ${escapeHtml(task.llm.rationale.trim())}</p>${listHtml(task.llm.evidence ?? [])}`
+    : "";
+
+  if (!llmRationale && !aiDetails && !aiEvidence) return "";
 
   return `<h3>LLM review (${scoreText(task.llm.ai_generated)} AI-generated score)</h3>
     ${llmRationale}
@@ -150,12 +173,52 @@ function buildLlmTaskSections(task: OffboardingAuthenticityTask): string {
     ${aiEvidence}`;
 }
 
+function buildPrimaryPangramSections(task: OffboardingAuthenticityTask): string {
+  const pangram = task.pangram;
+  if (!pangram) return "";
+
+  const windowsHtml =
+    pangram.topWindows?.length
+      ? `<h3>Top AI segments</h3>
+        <ul class="segment-list">${pangram.topWindows
+          .map(
+            (window) =>
+              `<li>
+                <p><strong>${escapeHtml(window.label)}</strong> (${escapeHtml(
+                  window.confidence ?? "unknown confidence",
+                )}, score ${Math.round((window.aiAssistanceScore ?? 0) * 100)}%)</p>
+                ${window.text?.trim() ? `<pre class="segment">${escapeHtml(window.text)}</pre>` : ""}
+              </li>`,
+          )
+          .join("")}</ul>`
+      : "";
+
+  const pangramError = pangram.error
+    ? `<p class="error"><strong>Pangram error:</strong> ${escapeHtml(pangram.error)}</p>`
+    : "";
+
+  return `<h3>Pangram analysis</h3>
+    <table class="meta-table">
+      <tr><th>Pangram headline</th><td>${escapeHtml(pangram.headline ?? "—")}</td></tr>
+      <tr><th>AI-generated</th><td>${formatFraction(pangram.fractionAi)}</td></tr>
+      <tr><th>AI-assisted</th><td>${formatFraction(pangram.fractionAiAssisted)}</td></tr>
+      <tr><th>Human-written</th><td>${formatFraction(pangram.fractionHuman)}</td></tr>
+    </table>
+    ${
+      pangram.prediction
+        ? `<p><strong>Prediction:</strong> ${escapeHtml(pangram.prediction)}</p>`
+        : ""
+    }
+    ${pangramError}
+    ${windowsHtml}`;
+}
+
 function buildLegacyPangramSections(task: OffboardingAuthenticityTask): string {
   const pangram = task.pangram;
   if (!pangram) return "";
 
   const windowsHtml =
-    pangram.topWindows.length > 0
+    pangram.topWindows?.length
       ? `<h3>Top AI segments (legacy Pangram)</h3>
         <ul class="segment-list">${pangram.topWindows
           .map(
@@ -163,8 +226,8 @@ function buildLegacyPangramSections(task: OffboardingAuthenticityTask): string {
               `<li>
                 <p><strong>${escapeHtml(window.label)}</strong> (${escapeHtml(
                   window.confidence ?? "unknown confidence",
-                )}, score ${Math.round(window.aiAssistanceScore * 100)}%)</p>
-                <pre class="segment">${escapeHtml(window.text)}</pre>
+                )}, score ${Math.round((window.aiAssistanceScore ?? 0) * 100)}%)</p>
+                ${window.text?.trim() ? `<pre class="segment">${escapeHtml(window.text)}</pre>` : ""}
               </li>`,
           )
           .join("")}</ul>`
@@ -200,9 +263,11 @@ function formatLifecycleStatus(status: string | null | undefined): string {
 
 function buildTaskHtml(
   task: OffboardingAuthenticityTask,
-  options: { showLifecycle: boolean },
+  options: { showLifecycle: boolean; pangramPrimary: boolean },
 ): string {
-  const reportScore = offboardingAuthenticityTaskAiScore(task);
+  const reportScore = options.pangramPrimary
+    ? offboardingPangramTaskAiScore(task)
+    : offboardingAuthenticityTaskAiScore(task);
   const signalItems = task.signals
     .map(
       (signal) =>
@@ -214,9 +279,13 @@ function buildTaskHtml(
     )
     .join("");
 
-  const llmSection = buildLlmTaskSections(task);
-  const llmScores = task.llm
-    ? `<div class="scores"><span>AI-generated score ${scoreText(task.llm.ai_generated)}</span></div>`
+  const llmSection = options.pangramPrimary ? "" : buildLlmTaskSections(task);
+  const llmScores =
+    !options.pangramPrimary && task.llm
+      ? `<div class="scores"><span>AI-generated score ${scoreText(task.llm.ai_generated)}</span></div>`
+      : "";
+  const pangramScores = options.pangramPrimary && task.pangram
+    ? `<div class="scores"><span>Pangram AI score ${offboardingPangramTaskAiScore(task)}</span></div>`
     : "";
 
   return `<section class="task">
@@ -227,7 +296,7 @@ function buildTaskHtml(
       <code>${escapeHtml(task.id)}</code>
       <span>AI score ${reportScore}</span>
       ${
-        task.pangram
+        !options.pangramPrimary && task.pangram
           ? `<span class="muted">Legacy Pangram ${offboardingPangramTaskAiScore(task)}</span>`
           : ""
       }
@@ -242,13 +311,22 @@ function buildTaskHtml(
       }
       <tr><th>Created</th><td>${escapeHtml(formatDate(task.createdAtIso))}</td></tr>
     </table>
+    ${pangramScores}
     ${llmScores}
     <h3>Full prompt</h3>
-    <pre class="prompt">${escapeHtml(task.text)}</pre>
-    <h3>Deterministic signals</h3>
-    ${signalItems ? `<ul>${signalItems}</ul>` : "<p>No deterministic signals flagged.</p>"}
-    ${llmSection || "<p>No LLM review available for this task.</p>"}
-    ${buildLegacyPangramSections(task)}
+    <pre class="prompt">${escapeHtml(task.text ?? "")}</pre>
+    ${
+      options.pangramPrimary
+        ? ""
+        : `<h3>Deterministic signals</h3>
+    ${signalItems ? `<ul>${signalItems}</ul>` : "<p>No deterministic signals flagged.</p>"}`
+    }
+    ${
+      options.pangramPrimary
+        ? buildPrimaryPangramSections(task) || "<p>No Pangram analysis available for this task.</p>"
+        : `${llmSection || "<p>No LLM review available for this task.</p>"}
+    ${buildLegacyPangramSections(task)}`
+    }
   </section>`;
 }
 
@@ -265,9 +343,17 @@ export function buildOffboardingAuthenticityReportHtml(
 
   const sortedTasks = sortAuthenticityTasksNewestFirst(input.tasks);
   const showLifecycle = true;
+  const isPangramWriter = input.reportVariant === "pangram_writer";
+  const pangramPrimary = isPangramWriter;
 
-  const title = "Offboarding authenticity report";
-  const scopeLine = `<br />Scope: ${OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS} most recent QA-reviewed tasks (any lifecycle)`;
+  const title = isPangramWriter
+    ? "Offboarding Pangram authenticity report (task writers)"
+    : "Offboarding authenticity report";
+  const scopeLine = isPangramWriter
+    ? input.pangramWriterMeta?.usedProductionOnly
+      ? `<br />Scope: ${input.pangramWriterMeta.maxTasks} most recent production-lifecycle tasks (Pangram v3)`
+      : `<br />Scope: ${input.pangramWriterMeta?.maxTasks ?? OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS} most recent tasks (any lifecycle; fewer than ${input.pangramWriterMeta?.maxTasks ?? OFFBOARDING_PANGRAM_WRITER_AUTHENTICITY_MAX_TASKS} production tasks available) · Pangram v3`
+    : `<br />Scope: ${OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS} most recent QA-reviewed tasks (any lifecycle)`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -318,7 +404,7 @@ export function buildOffboardingAuthenticityReportHtml(
   <p class="meta">Generated: ${escapeHtml(generatedText)}${scopeLine}</p>
   ${buildRatingSummaryHtml(input)}
   <h2>Task results</h2>
-  ${sortedTasks.map((task) => buildTaskHtml(task, { showLifecycle })).join("\n")}
+  ${sortedTasks.map((task) => buildTaskHtml(task, { showLifecycle, pangramPrimary })).join("\n")}
   <p class="hint">Use your browser's print dialog and choose <strong>Save as PDF</strong> to download a PDF file.</p>
 </body>
 </html>`;

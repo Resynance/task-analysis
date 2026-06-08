@@ -6,6 +6,7 @@ import {
   OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE,
   saveOffboardingAuthenticityPdfReport,
 } from "@/lib/offboarding-review-authenticity-pdf";
+import { resolveOffboardingReportRelevantTaskIds } from "@/lib/offboarding-review-report-task-ids";
 import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
 import {
   offboardingSnapshotKey,
@@ -57,6 +58,7 @@ export function startOffboardingAuthenticityJob(
     userId: string;
     email: string | null;
     cookie?: string | null;
+    relevantTaskIds?: string[];
   },
 ): OffboardingAuthenticityJob {
   const key = jobStorageKey(input.userId, input.email);
@@ -79,10 +81,16 @@ export function startOffboardingAuthenticityJob(
 
   void (async () => {
     try {
+      const relevantTaskIds = await resolveOffboardingReportRelevantTaskIds(prisma, {
+        userId: input.userId,
+        email: input.email,
+        relevantTaskIds: input.relevantTaskIds,
+      });
       const analysis = await analyzeOffboardingAuthenticityExtended(prisma, {
         userId: input.userId,
         cookie: input.cookie,
         maxTasks: OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS,
+        relevantTaskIds,
       });
       const checkedAtIso = new Date().toISOString();
       const summary = summarizeOffboardingAuthenticity(

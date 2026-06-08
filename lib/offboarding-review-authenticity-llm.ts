@@ -1,12 +1,14 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { getLlmEnvDefaults } from "@/lib/env";
 import {
   assertLlmConfigured,
   resolveLlmConfig,
   type ResolvedLlmConfig,
 } from "@/lib/llm-config";
 
-/** OpenRouter model used for offboarding authenticity LLM review (report narrative). */
-export const OFFBOARDING_AUTHENTICITY_LLM_MODEL = "openai/gpt-4o-mini";
+/** Default OpenRouter model for offboarding authenticity (env `OPENROUTER_MODEL`). */
+export const OFFBOARDING_AUTHENTICITY_LLM_MODEL =
+  getLlmEnvDefaults().openrouterModel;
 
 export async function resolveOffboardingAuthenticityLlmConfig(
   prisma: PrismaClient,
@@ -15,7 +17,6 @@ export async function resolveOffboardingAuthenticityLlmConfig(
   const offboardingCfg: ResolvedLlmConfig = {
     ...cfg,
     provider: "openrouter",
-    openrouterModel: OFFBOARDING_AUTHENTICITY_LLM_MODEL,
   };
   assertLlmConfigured(offboardingCfg);
   return offboardingCfg;

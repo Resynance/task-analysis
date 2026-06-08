@@ -21,6 +21,7 @@ export type SeniorReviewFlagTask = {
   key: string | null;
   lifecycleStatus: string | null;
   projectName: string | null;
+  projectKey: string | null;
   envKey: string | null;
   promptPreview: string | null;
   creator: SeniorReviewFlagPerson;
@@ -64,6 +65,7 @@ export type SeniorReviewFlagsOffboardingImportRow = {
   displayName: string;
   email: string | null;
   flagCount: number;
+  relevantTaskIds: string[];
 };
 
 export type SeniorReviewFlagsOffboardingImportSkipped = {
@@ -87,11 +89,24 @@ export type SeniorReviewFlagsOffboardingPresenceSlice = {
   emails: string[];
 };
 
+export type SeniorReviewFlagsOffboardingTasksFetch =
+  | {
+      ok: true;
+      taskCount: number;
+      ingestedCount: number;
+      missingCount: number;
+      fetchedAtIso: string;
+      ingestMessage: string;
+      expertTaskStatsError: string | null;
+    }
+  | { ok: false; error: string };
+
 export type SeniorReviewFlagsOffboardingImportSingleResult =
   | {
       kind: "imported";
       row: SeniorReviewFlagsOffboardingImportRow;
       roster: SeniorReviewFlagsOffboardingRoster;
+      tasksFetch?: SeniorReviewFlagsOffboardingTasksFetch | null;
     }
   | {
       kind: "already_on_dashboard";
@@ -118,4 +133,8 @@ export type SeniorReviewFlagWriterAggregate = {
   statuses: SeniorReviewFlagStatus[];
   reasonLabels: string[];
   taskKeys: string[];
+  /** Task keys/ids from flagged tasks (for offboarding relevant_task_ids). */
+  relevantTaskIds: string[];
 };
+
+export type SeniorReviewFlagImportRole = "task_author" | "qa_flagger";

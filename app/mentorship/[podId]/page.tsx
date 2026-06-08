@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { MentorshipAddMemberModal } from "@/components/mentorship-add-member-modal";
 import { MentorshipDeletePodButton } from "@/components/mentorship-delete-pod-button";
 import { MentorshipConfigurePodModal } from "@/components/mentorship-configure-pod-modal";
+import { MentorshipPodFleetDataSync } from "@/components/mentorship-pod-fleet-data-sync";
 import { MentorshipPodMembersBoard } from "@/components/mentorship-pod-members-board";
 import { MentorshipPodPdfExport } from "@/components/mentorship-pod-pdf-export";
 import { MentorshipPodMetrics } from "@/components/mentorship-pod-metrics";
@@ -25,6 +26,7 @@ import {
   buildPodMemberJoinLookup,
   enrichPodMemberCardsWithJoinDates,
 } from "@/lib/mentorship-pod-member-join";
+import { buildMentorshipPodFleetSyncMembers } from "@/lib/mentorship-pod-fleet-sync";
 import { prisma } from "@/lib/prisma";
 import {
   buildEnrichedUserDisplayNames,
@@ -135,6 +137,11 @@ export default async function MentorshipPodPage({
       fleetExport: joinLookup.fleetExport,
     },
   );
+  const fleetSyncMembers = buildMentorshipPodFleetSyncMembers(memberCards, {
+    directory,
+    profiles: userProfiles,
+    lookup: joinLookup,
+  });
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 px-5 py-14">
@@ -182,6 +189,8 @@ export default async function MentorshipPodPage({
         joinDatesFileExists={joinLookup.fleetExport.fileExists}
         joinDatesRelativePath={joinLookup.fleetExport.fileRelativePath}
       />
+
+      <MentorshipPodFleetDataSync podName={pod.name} members={fleetSyncMembers} />
 
       <MentorshipPodSlackEngagement snapshot={slackEngagement} />
 

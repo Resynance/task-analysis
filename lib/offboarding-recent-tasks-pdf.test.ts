@@ -45,6 +45,9 @@ describe("offboarding recent tasks pdf", () => {
               createdBy: "qa-1",
               rejectionReasonLabel: "Prompt is unclear",
               promptQualityRating: null,
+              attemptedActions: null,
+              taskFeedbackDetail: null,
+              generalFeedback: null,
             },
             {
               kind: "version",

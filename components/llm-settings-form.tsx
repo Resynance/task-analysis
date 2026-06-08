@@ -219,7 +219,10 @@ export function LlmSettingsForm(props: {
               className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-[family-name:var(--font-mono)] text-sm text-zinc-100 placeholder:text-zinc-600"
             />
             <span className="text-xs text-zinc-600">
-              Example: openai/gpt-4o-mini — empty uses env default
+              Example: deepseek/deepseek-v4-flash — empty uses env default. Provider
+              routing (e.g. parasail/fp8) is set via{" "}
+              <code className="text-zinc-500">OPENROUTER_PROVIDER_ORDER</code>{" "}
+              in the environment.
             </span>
           </label>
           <label className="flex flex-col gap-2 text-sm">

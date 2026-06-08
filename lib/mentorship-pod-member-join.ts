@@ -45,7 +45,7 @@ export function resolvePodMemberJoinMeta(
   lookup: PodMemberJoinLookup,
   now: Date = new Date(),
 ): PodMemberJoinMeta {
-  const member = resolveFleetMemberForUserKey(userKey, lookup);
+  const member = resolveFleetMemberForPodUserKey(userKey, lookup);
   const dateJoinedIso = member?.dateJoinedIso ?? null;
   const dateJoinedLabel = member?.dateJoinedLabel ?? null;
   return {
@@ -95,7 +95,8 @@ export function buildPodMemberJoinLookup(input?: {
   };
 }
 
-function resolveFleetMemberForUserKey(
+/** Fleet join-export row for a pod member user key, when resolvable. */
+export function resolveFleetMemberForPodUserKey(
   userKey: string,
   lookup: PodMemberJoinLookup,
 ): UsersWithJoinDatesMember | null {

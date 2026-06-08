@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { fetchAndSaveOffboardingUserFleetTasks } from "@/lib/offboarding-review-fleet-tasks";
-import { refreshOffboardingExpertTaskStatsForUser } from "@/lib/offboarding-review";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
+import { syncOffboardingUserTasksAndStats } from "@/lib/offboarding-review-fetch-user-tasks";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
-  cookie: z.string().trim().min(1),
   userId: z.string().trim().min(1),
   displayName: z.string().trim().nullable().optional(),
   email: z.string().trim().email().nullable().optional(),
@@ -22,43 +24,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await fetchAndSaveOffboardingUserFleetTasks(prisma, {
-      cookie: parsed.data.cookie,
+    const cookie = await resolveFleetCookieForRequest();
+    const result = await syncOffboardingUserTasksAndStats(prisma, {
+      cookie,
       userId: parsed.data.userId,
       displayName: parsed.data.displayName ?? null,
       email: parsed.data.email ?? null,
     });
 
-    let expertTaskStats = null;
-    let expertTaskStatsError: string | null = null;
-    try {
-      expertTaskStats = await refreshOffboardingExpertTaskStatsForUser({
-        cookie: parsed.data.cookie,
-        userId: parsed.data.userId,
-      });
-    } catch (error) {
-      expertTaskStatsError =
-        error instanceof Error
-          ? error.message
-          : "Failed to load average time per task from Fleet profile.";
-    }
-
-    return NextResponse.json({
-      taskCount: result.payload.taskCount,
-      ingestedCount: result.payload.ingestedCount,
-      missingCount: result.payload.missingCount,
-      fetchedAtIso: result.payload.fetchedAtIso,
-      teamId: result.payload.teamId,
-      savedPath: result.savedPath,
-      fleetExpertUrl: result.fleetExpertUrl,
-      tasks: result.payload.tasks,
-      expertTaskStats,
-      expertTaskStatsError,
-    });
+    return NextResponse.json(result);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to fetch Fleet tasks";
-    const status = message.includes("not configured") ? 503 : 500;
+    const { error: message, status } = fleetSessionErrorJson(error);
     return NextResponse.json({ error: message }, { status });
   }
 }

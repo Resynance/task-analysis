@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
+import { syncOffboardingUserTasksAndStats } from "@/lib/offboarding-review-fetch-user-tasks";
 import { importSeniorReviewFlagPersonToOffboarding } from "@/lib/senior-review-flags-offboarding-import";
 import { getSeniorReviewFlagsDashboard } from "@/lib/senior-review-flags";
+import type { SeniorReviewFlagsOffboardingTasksFetch } from "@/lib/senior-review-flags-types";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z
@@ -18,6 +24,34 @@ const bodySchema = z
   .refine((value) => Boolean(value.creatorId || value.email), {
     message: "Provide creatorId or email for the flagged author.",
   });
+
+async function fetchTasksForImportedWriter(input: {
+  userId: string;
+  displayName: string;
+  email: string | null;
+}): Promise<SeniorReviewFlagsOffboardingTasksFetch> {
+  try {
+    const cookie = await resolveFleetCookieForRequest();
+    const synced = await syncOffboardingUserTasksAndStats(prisma, {
+      cookie,
+      userId: input.userId,
+      displayName: input.displayName,
+      email: input.email,
+    });
+    return {
+      ok: true,
+      taskCount: synced.taskCount,
+      ingestedCount: synced.ingestedCount,
+      missingCount: synced.missingCount,
+      fetchedAtIso: synced.fetchedAtIso ?? new Date().toISOString(),
+      ingestMessage: synced.ingest.message,
+      expertTaskStatsError: synced.expertTaskStatsError,
+    };
+  } catch (error) {
+    const { error: message } = fleetSessionErrorJson(error);
+    return { ok: false, error: message };
+  }
+}
 
 export async function POST(req: Request) {
   try {
@@ -61,6 +95,20 @@ export async function POST(req: Request) {
         },
         { status: 404 },
       );
+    }
+
+    if (
+      result.kind === "imported" &&
+      parsed.data.roster === "task_writers"
+    ) {
+      const tasksFetch = await fetchTasksForImportedWriter({
+        userId: result.row.userId,
+        displayName: result.row.displayName,
+        email: result.row.email,
+      });
+      return NextResponse.json({
+        result: { ...result, tasksFetch },
+      });
     }
 
     return NextResponse.json({ result });

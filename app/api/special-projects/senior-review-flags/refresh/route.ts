@@ -1,25 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
 import { refreshSeniorReviewFlagsFromFleet } from "@/lib/senior-review-flags";
 import { seniorReviewFlagsSummary } from "@/lib/senior-review-flags-shared";
 
-const bodySchema = z.object({
-  cookie: z.string().trim().min(1),
-});
-
-export async function POST(req: Request) {
+export async function POST() {
   try {
-    const body = await req.json();
-    const parsed = bodySchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid request payload.", issues: parsed.error.issues },
-        { status: 400 },
-      );
-    }
-
+    const cookie = await resolveFleetCookieForRequest();
     const { snapshot, savedPath } = await refreshSeniorReviewFlagsFromFleet({
-      cookie: parsed.data.cookie,
+      cookie,
     });
 
     return NextResponse.json({
@@ -28,12 +20,7 @@ export async function POST(req: Request) {
       savedPath,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to refresh senior review flags";
-    const status =
-      message.includes("unauthorized") || message.includes("cookie")
-        ? 401
-        : 500;
+    const { error: message, status } = fleetSessionErrorJson(error);
     return NextResponse.json({ error: message }, { status });
   }
 }

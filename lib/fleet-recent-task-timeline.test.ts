@@ -19,6 +19,7 @@ function version(
     envKey: "demo",
     prompt: `Prompt v${versionNo}`,
     metadata: null,
+    resubmissionNotes: null,
   };
 }
 
@@ -38,6 +39,9 @@ function feedback(
     createdBy: "qa-1",
     rejectionReasonLabel: null,
     promptQualityRating: null,
+    attemptedActions: null,
+    taskFeedbackDetail: null,
+    generalFeedback: null,
   };
 }
 

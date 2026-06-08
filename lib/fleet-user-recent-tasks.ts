@@ -3,6 +3,7 @@ import {
   buildTaskVersionFeedbackTimeline,
   promptQualityRatingFromFeedbackData,
   rejectionReasonFromFeedbackData,
+  stringFieldFromFeedbackData,
   type FleetRecentTaskTimelineEntry,
   type FleetTaskFeedbackItem,
   type FleetTaskVersionItem,
@@ -38,7 +39,7 @@ const RECENT_TASK_SELECT =
   ")";
 
 const ALL_VERSIONS_SELECT =
-  "id,task_id,prompt,env_key,version_no,metadata,factual_answer,created_at";
+  "id,task_id,prompt,env_key,version_no,metadata,factual_answer,created_at,resubmission_notes";
 
 type RawEvalVersion = {
   id?: string;
@@ -49,6 +50,7 @@ type RawEvalVersion = {
   factual_answer?: unknown;
   created_at?: string | null;
   task_id?: string;
+  resubmission_notes?: string | null;
 };
 
 type RawQaFeedback = {
@@ -119,6 +121,9 @@ function flattenFeedback(row: RawQaFeedback): FleetTaskFeedbackItem | null {
     createdBy: row.created_by?.trim() ? row.created_by.trim() : null,
     rejectionReasonLabel: rejectionReasonFromFeedbackData(row.feedback_data),
     promptQualityRating: promptQualityRatingFromFeedbackData(row.feedback_data),
+    attemptedActions: stringFieldFromFeedbackData(row.feedback_data, "attempted_actions"),
+    taskFeedbackDetail: stringFieldFromFeedbackData(row.feedback_data, "task_feedback"),
+    generalFeedback: stringFieldFromFeedbackData(row.feedback_data, "general_feedback"),
   };
 }
 
@@ -133,6 +138,9 @@ function flattenVersion(row: RawEvalVersion): FleetTaskVersionItem | null {
     envKey: row.env_key?.trim() ? row.env_key.trim() : null,
     prompt: row.prompt?.trim() ? row.prompt.trim() : null,
     metadata: row.metadata ?? null,
+    resubmissionNotes: row.resubmission_notes?.trim()
+      ? row.resubmission_notes.trim()
+      : null,
   };
 }
 
@@ -244,11 +252,17 @@ function summariesFromTaskRows(
   );
 }
 
-/** Load full version + QA feedback history for specific eval tasks (any lifecycle). */
-export async function fetchEvalTasksWithHistoryByIds(
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isFleetTaskUuid(ref: string): boolean {
+  return UUID_RE.test(ref.trim());
+}
+
+async function fetchEvalTaskRowsByIds(
   opts: FleetSupabaseClientOptions,
   taskIds: string[],
-): Promise<FleetRecentTaskSummary[]> {
+): Promise<RawRecentTaskRow[]> {
   const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
   if (unique.length === 0) return [];
 
@@ -265,7 +279,41 @@ export async function fetchEvalTasksWithHistoryByIds(
     const page = await supabaseGet<RawRecentTaskRow[]>(url, opts);
     rows.push(...page);
   }
+  return rows;
+}
 
+async function fetchEvalTaskRowsByKeys(
+  opts: FleetSupabaseClientOptions,
+  taskKeys: string[],
+): Promise<RawRecentTaskRow[]> {
+  const unique = [...new Set(taskKeys.map((key) => key.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const rows: RawRecentTaskRow[] = [];
+  const chunkSize = 20;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((key) => encodeURIComponent(key)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_tasks?` +
+      `select=${encodeURIComponent(RECENT_TASK_SELECT)}` +
+      `&key=in.(${inList})`;
+
+    const page = await supabaseGet<RawRecentTaskRow[]>(url, opts);
+    rows.push(...page);
+  }
+  return rows;
+}
+
+/** Load full version + QA feedback history for specific eval tasks (any lifecycle). */
+export async function fetchEvalTasksWithHistoryByIds(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<FleetRecentTaskSummary[]> {
+  const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const rows = await fetchEvalTaskRowsByIds(opts, unique);
   const order = new Map(unique.map((id, index) => [id.toLowerCase(), index]));
   rows.sort(
     (a, b) =>
@@ -273,6 +321,55 @@ export async function fetchEvalTasksWithHistoryByIds(
   );
 
   return summariesFromTaskRows(opts, rows);
+}
+
+/** Resolve Fleet task refs (UUID id or TASK key) to summaries with full history. */
+export async function fetchEvalTasksWithHistoryByRefs(
+  opts: FleetSupabaseClientOptions,
+  refs: string[],
+): Promise<FleetRecentTaskSummary[]> {
+  const unique = [...new Set(refs.map((ref) => ref.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const ids: string[] = [];
+  const keys: string[] = [];
+  for (const ref of unique) {
+    if (isFleetTaskUuid(ref)) ids.push(ref);
+    else keys.push(ref);
+  }
+
+  const rowsById = new Map<string, RawRecentTaskRow>();
+  for (const row of await fetchEvalTaskRowsByIds(opts, ids)) {
+    rowsById.set(row.id.toLowerCase(), row);
+  }
+  for (const row of await fetchEvalTaskRowsByKeys(opts, keys)) {
+    rowsById.set(row.id.toLowerCase(), row);
+  }
+
+  const orderedRows: RawRecentTaskRow[] = [];
+  for (const ref of unique) {
+    const lower = ref.toLowerCase();
+    for (const row of rowsById.values()) {
+      if (row.id.toLowerCase() === lower) {
+        orderedRows.push(row);
+        break;
+      }
+      if (row.key?.trim().toLowerCase() === lower) {
+        orderedRows.push(row);
+        break;
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const deduped = orderedRows.filter((row) => {
+    const key = row.id.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return summariesFromTaskRows(opts, deduped);
 }
 
 export async function fetchRecentEvalTasksWithHistory(

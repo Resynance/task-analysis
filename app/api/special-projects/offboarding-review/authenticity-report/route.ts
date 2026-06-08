@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
+import {
   getOffboardingAuthenticityJob,
   startOffboardingAuthenticityJob,
 } from "@/lib/offboarding-review-authenticity-job";
@@ -9,7 +13,7 @@ import { prisma } from "@/lib/prisma";
 const requestSchema = z.object({
   userId: z.string().trim().min(1),
   email: z.string().trim().email().nullable().optional(),
-  cookie: z.string().trim().optional(),
+  relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 export async function GET(req: Request) {
@@ -42,15 +46,16 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
+    const cookie = await resolveFleetCookieForRequest();
     const job = startOffboardingAuthenticityJob(prisma, {
       userId: parsed.data.userId,
       email: parsed.data.email ?? null,
-      cookie: parsed.data.cookie ?? null,
+      cookie,
+      relevantTaskIds: parsed.data.relevantTaskIds,
     });
     return NextResponse.json({ job }, { status: 202 });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to start authenticity report";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error: message, status } = fleetSessionErrorJson(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

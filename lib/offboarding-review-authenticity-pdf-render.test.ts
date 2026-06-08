@@ -107,4 +107,79 @@ describe("offboarding authenticity (OpenRouter)", () => {
     expect(html).toContain("Legacy Pangram analysis");
     expect(html).toContain("Pangram headline");
   });
+
+  it("renders Pangram writer report HTML as primary Pangram analysis", () => {
+    const task = makeTask("task-1", 0);
+    task.llm = null;
+    task.pangram = {
+      headline: "AI Detected",
+      predictionShort: "Mixed",
+      prediction: "Mixed content",
+      fractionAi: 0.85,
+      fractionAiAssisted: 0.1,
+      fractionHuman: 0.05,
+      windows: [],
+      error: null,
+      aiScorePercent: 85,
+      topWindows: [],
+    };
+
+    const html = buildOffboardingAuthenticityReportHtml({
+      generatedAtIso: "2026-01-01T00:00:00.000Z",
+      provider: "pangram",
+      reportVariant: "pangram_writer",
+      pangramWriterMeta: { usedProductionOnly: true, maxTasks: 10 },
+      summary: {
+        total: 1,
+        highProbabilityScore: 70,
+        aiGeneratedHighProbabilityCount: 1,
+        overallRisk: "high",
+        rationale: "1 of 1 tasks scored high.",
+      },
+      tasks: [task],
+    });
+
+    expect(html).toContain("Offboarding Pangram authenticity report (task writers)");
+    expect(html).toContain("Pangram analysis");
+    expect(html).toContain("production-lifecycle tasks");
+    expect(html).not.toContain("Legacy Pangram analysis");
+    expect(html).not.toContain("LLM review");
+  });
+
+  it("renders extended authenticity when LLM rationale is missing", () => {
+    const html = buildOffboardingAuthenticityReportHtml({
+      generatedAtIso: "2026-01-01T00:00:00.000Z",
+      provider: "openrouter",
+      reportVariant: "extended",
+      summary: {
+        total: 1,
+        highProbabilityScore: 70,
+        aiGeneratedHighProbabilityCount: 0,
+        overallRisk: "low",
+        rationale: "No tasks scored high.",
+      },
+      tasks: [
+        {
+          id: "TASK-1",
+          text: "Prompt body",
+          project: "Demo",
+          environment: "harbor",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+          lifecycleStatus: "production",
+          signals: [],
+          llm: {
+            ai_generated: 12,
+            ai_generated_rationale: null,
+            ai_generated_evidence: [],
+            rationale: "",
+            evidence: [],
+          },
+          pangram: null,
+        },
+      ],
+    });
+
+    expect(html).toContain("Offboarding authenticity report");
+    expect(html).toContain("Prompt body");
+  });
 });

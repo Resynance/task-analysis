@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
 import { ingestMissingOffboardingTasksForUsers } from "@/lib/offboarding-ingest-missing-tasks";
 import { prisma } from "@/lib/prisma";
 
@@ -14,7 +18,6 @@ const userSchema = z.object({
 });
 
 const bodySchema = z.object({
-  cookie: z.string().trim().min(1),
   users: z.array(userSchema).min(1),
 });
 
@@ -29,18 +32,15 @@ export async function POST(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest();
     const result = await ingestMissingOffboardingTasksForUsers(prisma, {
-      cookie: parsed.data.cookie,
+      cookie,
       users: parsed.data.users,
     });
 
     return NextResponse.json(result);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Failed to bulk ingest missing Fleet tasks";
-    const status = message.includes("not configured") ? 503 : 500;
+    const { error: message, status } = fleetSessionErrorJson(error);
     return NextResponse.json({ error: message }, { status });
   }
 }

@@ -1,8 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { OFFBOARDING_FLEET_COOKIE_STORAGE_KEY } from "@/lib/offboarding-review-fleet-cookie";
+import { useMemo, useState } from "react";
 import type { OffboardingReviewPerson } from "@/lib/offboarding-review-shared";
 
 type BulkIngestResponse = {
@@ -29,7 +28,6 @@ type Props = {
 export function OffboardingReviewBulkIngestMissingTasks({ users }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<BulkIngestResponse | null>(null);
@@ -42,21 +40,7 @@ export function OffboardingReviewBulkIngestMissingTasks({ users }: Props) {
     [users],
   );
 
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY);
-      if (saved) setCookie(saved);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
   async function handleBulkIngest(): Promise<void> {
-    const trimmedCookie = cookie.trim();
-    if (!trimmedCookie) {
-      setError("Paste your fleetai.com session cookie first.");
-      return;
-    }
     if (ingestableUsers.length === 0) {
       setError("No dashboard users with a matched Fleet user id.");
       return;
@@ -65,11 +49,6 @@ export function OffboardingReviewBulkIngestMissingTasks({ users }: Props) {
     setLoading(true);
     setError("");
     setResult(null);
-    try {
-      sessionStorage.setItem(OFFBOARDING_FLEET_COOKIE_STORAGE_KEY, trimmedCookie);
-    } catch {
-      /* ignore */
-    }
 
     try {
       const res = await fetch(
@@ -78,7 +57,6 @@ export function OffboardingReviewBulkIngestMissingTasks({ users }: Props) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            cookie: trimmedCookie,
             users: ingestableUsers.map((user) => ({
               userId: user.userId,
               displayName: user.matchedDisplayName ?? user.csvName,
@@ -126,22 +104,10 @@ export function OffboardingReviewBulkIngestMissingTasks({ users }: Props) {
             matched user(s) on this dashboard and imports missing{" "}
             <strong className="font-medium text-zinc-300">production</strong> tasks
             into the prompt library. Supabase settings come from{" "}
-            <code className="text-zinc-500">fleet-api-config.json</code>; paste your
-            Fleet session cookie below.
+            <code className="text-zinc-500">fleet-api-config.json</code>. Live Fleet
+            calls use the server session saved via{" "}
+            <code className="text-zinc-500">npm run fleet:login</code>.
           </p>
-
-          <label className="flex flex-col gap-1.5 text-sm text-zinc-400">
-            <span>Session cookie</span>
-            <textarea
-              value={cookie}
-              onChange={(e) => setCookie(e.target.value)}
-              rows={3}
-              placeholder="sb-…-auth-token=…; current-team-id=…"
-              autoComplete="off"
-              disabled={loading}
-              className="font-[family-name:var(--font-mono)] rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-violet-700/80 focus:outline-none disabled:opacity-50"
-            />
-          </label>
 
           <div className="flex flex-wrap items-center gap-2">
             <button

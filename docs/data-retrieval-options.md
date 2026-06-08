@@ -117,6 +117,7 @@ Many flows map Fleet people to local rows via **`users/users.json`** (`lib/users
 Offboarding review additionally loads:
 
 - **`projects/offboarding-review/flagged-workers.csv`** (or env override) — seed user list
+- **Compare sheet export** — upload CSV in dashboard **Compare sheet export** panel or `npm run offboarding:compare-roster`; optional apply via `npm run offboarding:sync-roster -- --apply`
 - **`projects/offboarding-review/added-users.json`** — manually added or imported-from-flags users
 - **`projects/offboarding-review/fleet-tasks/*.json`** — cached Fleet task lists per user (with ingest-status annotations when prompts are imported locally)
 
@@ -178,7 +179,8 @@ Response is RSC/stream text; parsers scrape JSON chunks or regex fallback fields
 | View flags | `projects/senior-review-flags/snapshot.json` | Disk read; optional refresh via Fleet `/api/task-flags` |
 | Refresh | Live Fleet | Cookie POST → rewrite snapshot |
 | Show “on offboarding” | Offboarding dashboard user set | Server loads CSV + `added-users.json` + `users.json` match on page load |
-| Import one author | `POST .../import-offboarding` | `{ creatorId \| email }` → match `users.json` → append `added-users.json` with flag summary notes |
+| Import one author | `POST .../import-offboarding` | `{ creatorId \| email, roleLabel }` → append `added-users.json` with flag notes and `relevantTaskIds` from flagged tasks (task key or id) |
+| Import all AI-flagged authors | `POST .../import-offboarding/bulk` | `{ roster?: task_writers, reasons?: [ai_generated], statuses?: [pending] }` → bulk append Writers roster for every task author with pending matching flags |
 | Sort rows | Client | Authors already on offboarding sorted to bottom |
 
 ### Offboarding Review
@@ -197,7 +199,7 @@ Response is RSC/stream text; parsers scrape JSON chunks or regex fallback fields
 
 Per-user flow to list **all eval tasks** an expert created in Fleet, compare them to the local prompt library, cache the result on disk, and refresh expert profile stats. This is the main Supabase retrieval path in offboarding review.
 
-**UI:** **Get My Tasks** on each dashboard row (`components/offboarding-review-get-tasks-modal.tsx`). Requires a **matched Fleet `userId`** (from CSV email → `users.json` or manual add).
+**UI:** **Get My Tasks** on each dashboard row (Actions → Fleet). One click retrieves production tasks from Fleet, ingests them, refreshes expert stats, then runs **Generate all reports**. Requires a **matched Fleet `userId`** (from CSV email → `users.json` or manual add).
 
 **Cookie:** Full `Cookie` header from DevTools while logged into `fleetai.com`. Stored in browser `sessionStorage` under `offboarding-review-fleet-cookie` (`lib/offboarding-review-fleet-cookie.ts`).
 
@@ -370,7 +372,7 @@ Need user identity?
 | Offboarding Fleet config | `lib/offboarding-fleet-api-config.ts` |
 | Senior review flags | `lib/fleet-task-flags-api.ts`, `lib/senior-review-flags*.ts` |
 | Eval tasks (Supabase) | `lib/fleet-user-eval-tasks.ts` |
-| Offboarding get-tasks | `lib/offboarding-review-fleet-tasks.ts`, `lib/offboarding-fleet-task-ingest.ts`, `components/offboarding-review-get-tasks-modal.tsx`, `app/api/special-projects/offboarding-review/fetch-tasks/route.ts` |
+| Offboarding get-tasks | `lib/offboarding-review-fleet-tasks.ts`, `lib/offboarding-fleet-task-ingest.ts`, `components/offboarding-review-user-actions.tsx`, `app/api/special-projects/offboarding-review/fetch-tasks/route.ts` |
 | Expert stats (RSC) | `lib/fleet-expert-task-stats*.ts`, `lib/offboarding-review-expert-task-stats-store.ts` |
 | User lookup | `lib/users-lookup.ts`, `lib/users-json-sync.ts` |
 | Path defaults | `lib/repo-paths.ts` |

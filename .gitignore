@@ -69,6 +69,9 @@ next-env.d.ts
 /projects/**/.DS_Store
 /projects/**/.env*
 /projects/**/.fleet_cookie*
+/projects/.fleet-session.json
+/projects/.fleet-chrome-profile/
+/projects/.fleet-browser-profile/
 /projects/**/.portal_cookie*
 /projects/**/.har_*
 /projects/**/.har_headers_run/
@@ -92,6 +95,7 @@ next-env.d.ts
 /projects/**/results.json
 /projects/**/*-reports.json
 /projects/**/recent-tasks-feedback-analysis.json
+/projects/**/feedback-follow-through-context.json
 /projects/**/qa-feedback-conflicts-analysis.json
 /projects/fleet-graded-assessments/*.json
 /projects/**/slackdump-archive/

@@ -704,6 +704,19 @@ def write_users_json(path, members, extra=None):
     with open(path, "w") as f:
         json.dump(payload, f, indent=4)
 
+def _load_session_cookie_from_store():
+    path = (os.environ.get("FLEET_SESSION_PATH") or "projects/.fleet-session.json").strip()
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+    cookie = (data.get("cookie") or "").strip()
+    return cookie or None
+
+
 def main():
     args = parse_args()
     if args.recent_join_days <= 0:
@@ -723,14 +736,17 @@ def main():
     apply_export_header_env_overrides()
 
     cookie_from_env = (os.environ.get("EXPORT_SESSION_COOKIE") or "").strip()
+    cookie_from_store = _load_session_cookie_from_store()
     if cookie_from_env:
         HEADERS["cookie"] = cookie_from_env
+    elif cookie_from_store:
+        HEADERS["cookie"] = cookie_from_store
 
     if not (HEADERS.get("cookie") or "").strip():
         raise SystemExit(
-            "Missing session cookie. Set EXPORT_SESSION_COOKIE to the full Cookie header from "
-            "your browser on the team directory page, or set USERS_HAR_PATH to a .har that "
-            "includes a successful POST to that same page (see apply_har_defaults)."
+            "Missing session cookie. Save one with: npm run fleet:session -- save --cookie-file PATH, "
+            "set EXPORT_SESSION_COOKIE, or set USERS_HAR_PATH to a .har that includes a successful "
+            "POST to the team directory page (see apply_har_defaults)."
         )
 
     global TEAM_ID, USER_ID

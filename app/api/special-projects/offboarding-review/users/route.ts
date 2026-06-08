@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  fleetSessionErrorJson,
+  resolveFleetCookieForRequest,
+} from "@/lib/fleet-session-api";
+import {
   addOffboardingReviewUser,
   addOffboardingReviewUserByFleetProfileUrl,
   addOffboardingReviewUserByQuery,
@@ -14,7 +18,6 @@ const bodySchema = z
     query: z.string().trim().min(1).optional(),
     userId: z.string().trim().min(1).optional(),
     profileUrl: z.string().trim().min(1).optional(),
-    cookie: z.string().trim().min(1).optional(),
     notes: z.string().trim().nullable().optional(),
     roster: rosterSchema.optional(),
   })
@@ -25,11 +28,7 @@ const bodySchema = z
     (value) =>
       [value.query, value.userId, value.profileUrl].filter(Boolean).length === 1,
     { message: "Provide exactly one of query, userId, or profileUrl." },
-  )
-  .refine((value) => !value.profileUrl || Boolean(value.cookie?.trim()), {
-    message: "Fleet session cookie is required when adding by profileUrl.",
-    path: ["cookie"],
-  });
+  );
 
 export async function POST(req: Request) {
   try {
@@ -51,11 +50,12 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
+      const cookie = await resolveFleetCookieForRequest();
       const result = await addOffboardingReviewUserByFleetProfileUrl(
         prisma,
         parsed.data.profileUrl,
         {
-          cookie: parsed.data.cookie!,
+          cookie,
           roster,
         },
       );
@@ -105,7 +105,7 @@ export async function POST(req: Request) {
       alreadyOnDashboard: outcome.alreadyOnDashboard,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to add user";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error: message, status } = fleetSessionErrorJson(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

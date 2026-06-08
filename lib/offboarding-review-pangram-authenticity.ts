@@ -12,6 +12,10 @@ import {
 } from "@/lib/user-task-authenticity-analysis";
 import type { UserTaskAuthenticityAnalysis } from "@/lib/user-task-authenticity-types";
 import { loadQaReviewedAuthenticityInputTasks } from "@/lib/offboarding-review-authenticity-extended-tasks";
+import {
+  loadFlaggedAuthenticityInputTasks,
+  mergeOffboardingAuthenticityTasksWithFlagged,
+} from "@/lib/offboarding-review-flagged-authenticity-tasks";
 
 export type {
   OffboardingAuthenticityTask,
@@ -42,19 +46,42 @@ export async function analyzeOffboardingAuthenticity(
   input: {
     userId: string;
     maxTasks?: number;
+    relevantTaskIds?: string[];
   },
 ): Promise<OffboardingAuthenticityAnalysis> {
+  const maxTasks = input.maxTasks ?? OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS;
   const analysis = await analyzeUserTaskAuthenticity(prisma, {
     runLlm: false,
     userIds: [input.userId],
     authorCount: 1,
     productionLifecycleOnly: true,
-    maxTasks: input.maxTasks ?? OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS,
+    maxTasks,
   });
 
-  if (analysis.loadError || analysis.tasks.length === 0) {
+  const flaggedInput = await loadFlaggedAuthenticityInputTasks(prisma, {
+    userId: input.userId,
+    relevantTaskIds: input.relevantTaskIds ?? [],
+  });
+  const flaggedTasks = deterministicAuthenticityResultsFromInputTasks(flaggedInput.tasks);
+  const mergedTasks = mergeOffboardingAuthenticityTasksWithFlagged(
+    flaggedTasks,
+    analysis.tasks,
+    maxTasks,
+  );
+
+  if (analysis.loadError && mergedTasks.length === 0) {
     return {
       loadError: analysis.loadError,
+      llmError: null,
+      llmModel: null,
+      llmSummary: null,
+      tasks: [],
+    };
+  }
+
+  if (mergedTasks.length === 0) {
+    return {
+      loadError: analysis.loadError ?? "No tasks with prompt text found for this user.",
       llmError: null,
       llmModel: null,
       llmSummary: null,
@@ -65,7 +92,7 @@ export async function analyzeOffboardingAuthenticity(
   let llmError: string | null = null;
   let llmModel: string | null = null;
   let llmSummary: UserTaskAuthenticityAnalysis["summary"]["llmSummary"] = null;
-  let tasks: OffboardingAuthenticityTask[] = analysis.tasks;
+  let tasks: OffboardingAuthenticityTask[] = mergedTasks;
 
   try {
     const llmCfg = await resolveOffboardingAuthenticityLlmConfig(prisma);
@@ -101,10 +128,11 @@ export async function analyzeOffboardingAuthenticityExtended(
     userId: string;
     cookie?: string | null;
     maxTasks?: number;
+    relevantTaskIds?: string[];
   },
 ): Promise<OffboardingAuthenticityAnalysis> {
   const loaded = await loadQaReviewedAuthenticityInputTasks(prisma, input);
-  if (loaded.loadError || loaded.tasks.length === 0) {
+  if (loaded.loadError && loaded.tasks.length === 0) {
     return {
       loadError: loaded.loadError,
       llmError: null,

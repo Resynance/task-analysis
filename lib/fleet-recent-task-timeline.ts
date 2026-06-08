@@ -6,6 +6,8 @@ export type FleetTaskVersionItem = {
   envKey: string | null;
   prompt: string | null;
   metadata: unknown;
+  /** Fleet UI "Writer notes" on a resubmitted revision. */
+  resubmissionNotes: string | null;
 };
 
 export type FleetTaskFeedbackItem = {
@@ -19,6 +21,9 @@ export type FleetTaskFeedbackItem = {
   createdBy: string | null;
   rejectionReasonLabel: string | null;
   promptQualityRating: string | null;
+  attemptedActions: string | null;
+  taskFeedbackDetail: string | null;
+  generalFeedback: string | null;
 };
 
 export type FleetRecentTaskTimelineEntry =
@@ -110,4 +115,144 @@ export function promptQualityRatingFromFeedbackData(
   if (!feedbackData || typeof feedbackData !== "object") return null;
   const rating = (feedbackData as Record<string, unknown>).prompt_quality_rating;
   return typeof rating === "string" && rating.trim() ? rating.trim() : null;
+}
+
+export function stringFieldFromFeedbackData(
+  feedbackData: unknown,
+  key: string,
+): string | null {
+  if (!feedbackData || typeof feedbackData !== "object") return null;
+  const value = (feedbackData as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function parseMetadataRecord(metadata: unknown): Record<string, unknown> | null {
+  if (typeof metadata === "string") {
+    const trimmed = metadata.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  return metadata as Record<string, unknown>;
+}
+
+function stringFieldFromMetadataRecord(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function stringFieldFromMetadataDeep(
+  metadata: unknown,
+  keys: readonly string[],
+  maxDepth = 3,
+): string | null {
+  const record = parseMetadataRecord(metadata);
+  if (!record) return null;
+
+  const direct = stringFieldFromMetadataRecord(record, keys);
+  if (direct) return direct;
+
+  if (maxDepth <= 0) return null;
+
+  for (const value of Object.values(record)) {
+    if (!value || typeof value !== "object") continue;
+    const nested = stringFieldFromMetadataDeep(value, keys, maxDepth - 1);
+    if (nested) return nested;
+  }
+
+  return null;
+}
+
+/** Writer notes box shown on revision versions in Fleet (e.g. v2 after a rejection). */
+const WRITER_NOTES_METADATA_KEYS = [
+  "writer_notes",
+  "writers_notes",
+  "writerNotes",
+  "writer's_notes",
+  "writersNotes",
+  "resubmission_notes",
+] as const;
+
+const WRITER_COMMENT_FOR_NEXT_QA_METADATA_KEYS = [
+  "comment_for_qa",
+  "comment_for_reviewer",
+  "comment_for_next_qa",
+  "comment_to_qa",
+  "comment_to_reviewer",
+  "qa_comment",
+  "reviewer_comment",
+  "submission_comment",
+  "revision_comment",
+  "resubmit_comment",
+  "writer_comment",
+  "expert_comment",
+  "notes_for_qa",
+  "note_for_qa",
+  "response_to_feedback",
+  "submission_notes",
+  "revision_notes",
+  "qa_notes",
+  "resubmission_comment",
+] as const;
+
+/** Writer notes box shown on revision versions in Fleet (e.g. v2 after a rejection). */
+export function writerNotesFromVersionMetadata(metadata: unknown): string | null {
+  return stringFieldFromMetadataDeep(metadata, WRITER_NOTES_METADATA_KEYS);
+}
+
+/** Optional note the task writer leaves when submitting the next version for QA. */
+export function writerCommentForNextQaFromVersionMetadata(
+  metadata: unknown,
+): string | null {
+  return stringFieldFromMetadataDeep(
+    metadata,
+    WRITER_COMMENT_FOR_NEXT_QA_METADATA_KEYS,
+  );
+}
+
+/** Writer notes when present; otherwise other QA-facing revision comments. */
+export function revisionWriterNotesFromVersionMetadata(
+  metadata: unknown,
+): string | null {
+  return (
+    writerNotesFromVersionMetadata(metadata) ??
+    writerCommentForNextQaFromVersionMetadata(metadata)
+  );
+}
+
+/** Writer's notes from a revision version row (Fleet stores these in resubmission_notes). */
+export function revisionWriterNotesFromVersion(
+  version: Pick<FleetTaskVersionItem, "resubmissionNotes" | "metadata"> | null,
+): string | null {
+  if (!version) return null;
+  const fromColumn = version.resubmissionNotes?.trim();
+  if (fromColumn) return fromColumn;
+  return revisionWriterNotesFromVersionMetadata(version.metadata);
+}
+
+export function nextVersionAfterTimelineIndex(
+  timeline: FleetRecentTaskTimelineEntry[],
+  startIndex: number,
+): FleetTaskVersionItem | null {
+  for (let i = startIndex + 1; i < timeline.length; i++) {
+    const entry = timeline[i];
+    if (entry?.kind === "version") return entry;
+  }
+  return null;
 }

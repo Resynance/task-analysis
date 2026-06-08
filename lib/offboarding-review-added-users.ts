@@ -12,6 +12,7 @@ export type OffboardingReviewAddedUserEntry = {
   displayName: string;
   addedAtIso: string;
   notes: string | null;
+  relevantTaskIds?: string[];
 };
 
 type OffboardingReviewAddedUsersFile = {
@@ -51,6 +52,19 @@ export function loadOffboardingReviewAddedUsers(
   return readAddedUsersFile(roster).entries;
 }
 
+export async function writeOffboardingReviewAddedUsers(
+  entries: OffboardingReviewAddedUserEntry[],
+  roster: OffboardingReviewRoster = "task_writers",
+): Promise<void> {
+  const outPath = getOffboardingReviewAddedUsersAbsolutePath(roster);
+  await mkdir(path.dirname(outPath), { recursive: true });
+  await writeFile(
+    outPath,
+    `${JSON.stringify({ updatedAtIso: new Date().toISOString(), entries }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
 export async function updateOffboardingReviewAddedUserNotes(
   userId: string,
   notes: string | null,
@@ -80,12 +94,17 @@ export async function appendOffboardingReviewAddedUser(
   const file = readAddedUsersFile(roster);
   const userId = entry.userId.trim();
   const normalizedEmail = entry.email?.trim().toLowerCase() ?? null;
+  const incomingTaskIds = (entry.relevantTaskIds ?? [])
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+
   const nextEntry: OffboardingReviewAddedUserEntry = {
     userId,
     email: normalizedEmail,
     displayName: entry.displayName.trim(),
     notes: entry.notes?.trim() || null,
     addedAtIso: entry.addedAtIso ?? new Date().toISOString(),
+    relevantTaskIds: incomingTaskIds,
   };
 
   const existingIndex = file.entries.findIndex(
@@ -97,10 +116,18 @@ export async function appendOffboardingReviewAddedUser(
   );
 
   if (existingIndex >= 0) {
+    const previous = file.entries[existingIndex]!;
+    const mergedTaskIds = [
+      ...new Set([
+        ...(previous.relevantTaskIds ?? []),
+        ...incomingTaskIds,
+      ]),
+    ];
     file.entries[existingIndex] = {
-      ...file.entries[existingIndex]!,
+      ...previous,
       ...nextEntry,
-      addedAtIso: file.entries[existingIndex]!.addedAtIso,
+      addedAtIso: previous.addedAtIso,
+      relevantTaskIds: mergedTaskIds,
     };
   } else {
     file.entries.push(nextEntry);

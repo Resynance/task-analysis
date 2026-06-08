@@ -1,10 +1,10 @@
 import type { FleetRecentTaskSummary } from "@/lib/fleet-user-recent-tasks";
 import type { FleetRecentTaskTimelineEntry } from "@/lib/fleet-recent-task-timeline";
 import {
-  recentTaskFeedbackVerdictLabel,
-  type RecentTaskFeedbackAnalysisResponse,
-  type RecentTaskFeedbackVerdict,
-} from "@/lib/offboarding-recent-tasks-feedback-analysis-types";
+  buildFeedbackFollowThroughAnalysisSectionHtml,
+  OFFBOARDING_FEEDBACK_FOLLOW_THROUGH_ANALYSIS_STYLES,
+} from "@/lib/offboarding-feedback-follow-through-pdf";
+import type { RecentTaskFeedbackAnalysisResponse } from "@/lib/offboarding-recent-tasks-feedback-analysis-types";
 
 export type OffboardingRecentTasksPdfInput = {
   generatedAtIso: string;
@@ -70,58 +70,6 @@ function buildTimelineEntryHtml(entry: FleetRecentTaskTimelineEntry): string {
 </div>`;
 }
 
-function verdictClass(verdict: RecentTaskFeedbackVerdict): string {
-  switch (verdict) {
-    case "addressed":
-      return "verdict-addressed";
-    case "partially_addressed":
-      return "verdict-partial";
-    case "ignored_or_missed":
-      return "verdict-ignored";
-    case "not_applicable":
-      return "verdict-na";
-  }
-}
-
-function buildFeedbackAnalysisHtml(
-  analysis: RecentTaskFeedbackAnalysisResponse,
-): string {
-  const patternsHtml =
-    analysis.analysis.patterns?.length ?
-      `<div class="analysis-patterns">
-  <h4>Patterns</h4>
-  <ul>${analysis.analysis.patterns.map((pattern) => `<li>${escapeHtml(pattern)}</li>`).join("")}</ul>
-</div>`
-    : "";
-
-  const tasksHtml = analysis.analysis.tasks
-    .map((task) => {
-      const itemsHtml = task.items
-        .map(
-          (item) =>
-            `<li class="analysis-item ${verdictClass(item.verdict)}">
-  <p class="analysis-item-head"><strong>Feedback #${escapeHtml(String(item.feedbackId))}</strong> · ${escapeHtml(recentTaskFeedbackVerdictLabel(item.verdict))}</p>
-  <p class="analysis-item-body">${escapeHtml(item.rationale)}</p>
-</li>`,
-        )
-        .join("");
-
-      return `<article class="analysis-task">
-  <p class="analysis-task-key">${escapeHtml(task.taskKey)}</p>
-  <p class="analysis-task-summary">${escapeHtml(task.taskSummary)}</p>
-  ${itemsHtml ? `<ul class="analysis-items">${itemsHtml}</ul>` : ""}
-</article>`;
-    })
-    .join("\n");
-
-  return `<section class="feedback-analysis">
-  <h2>Feedback follow-through analysis</h2>
-  <div class="analysis-summary">${escapeHtml(analysis.analysis.overallSummary)}</div>
-  ${patternsHtml}
-  <div class="analysis-tasks">${tasksHtml}</div>
-</section>`;
-}
-
 function buildTaskHtml(task: FleetRecentTaskSummary, index: number): string {
   const timelineHtml =
     task.timeline.length > 0
@@ -183,22 +131,7 @@ export function buildOffboardingRecentTasksReportHtml(
   .timeline-label { color: #52525b; font-size: 8.5pt; font-weight: 600; margin-bottom: 4pt; text-transform: uppercase; letter-spacing: 0.03em; }
   .prompt, .feedback-body { background: #fff; border: 1px solid #e4e4e7; border-radius: 4px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 8.5pt; line-height: 1.35; margin: 0; padding: 7pt; white-space: pre-wrap; word-break: break-word; }
   .empty { color: #71717a; font-size: 9pt; margin: 0; }
-  .feedback-analysis { border: 1px solid #ddd6fe; border-radius: 7px; margin: 0 0 16pt; padding: 10pt 12pt; page-break-inside: avoid; }
-  .analysis-summary { background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 5px; font-size: 9.5pt; margin: 0 0 10pt; padding: 8pt; }
-  .analysis-patterns { margin: 0 0 10pt; }
-  .analysis-patterns h4, .analysis-tasks h4 { color: #52525b; font-size: 8.5pt; margin: 0 0 4pt; text-transform: uppercase; letter-spacing: 0.03em; }
-  .analysis-patterns ul { margin: 0; padding-left: 16pt; }
-  .analysis-task { border-top: 1px solid #e4e4e7; margin-top: 8pt; padding-top: 8pt; }
-  .analysis-task-key { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.5pt; font-weight: 600; margin: 0 0 4pt; }
-  .analysis-task-summary { color: #52525b; font-size: 9pt; margin: 0 0 6pt; }
-  .analysis-items { list-style: none; margin: 0; padding: 0; }
-  .analysis-item { border-radius: 5px; margin: 0 0 6pt; padding: 7pt; page-break-inside: avoid; }
-  .analysis-item-head { font-size: 8.5pt; font-weight: 600; margin: 0 0 4pt; text-transform: uppercase; letter-spacing: 0.03em; }
-  .analysis-item-body { font-size: 9pt; line-height: 1.4; margin: 0; }
-  .verdict-addressed { background: #ecfdf5; border: 1px solid #a7f3d0; }
-  .verdict-partial { background: #fffbeb; border: 1px solid #fde68a; }
-  .verdict-ignored { background: #fff1f2; border: 1px solid #fecdd3; }
-  .verdict-na { background: #f4f4f5; border: 1px solid #e4e4e7; }
+  ${OFFBOARDING_FEEDBACK_FOLLOW_THROUGH_ANALYSIS_STYLES}
   .hint { border: 1px dashed #d4d4d8; border-radius: 6px; color: #71717a; font-size: 9pt; margin-top: 18pt; padding: 8pt; }
   @media print {
     body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
@@ -209,7 +142,7 @@ export function buildOffboardingRecentTasksReportHtml(
 <body>
   <h1>Recent production tasks</h1>
   <p class="meta">${escapeHtml(userLine)}<br />Generated: ${escapeHtml(generatedText)}<br />Up to 10 most recent production tasks with full version history and QA feedback.</p>
-  ${input.feedbackAnalysis ? buildFeedbackAnalysisHtml(input.feedbackAnalysis) : ""}
+  ${input.feedbackAnalysis ? buildFeedbackFollowThroughAnalysisSectionHtml(input.feedbackAnalysis) : ""}
   <h2>Tasks</h2>
   ${
     input.tasks.length > 0
