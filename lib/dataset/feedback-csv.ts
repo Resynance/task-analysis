@@ -15,6 +15,7 @@ export type FeedbackCsvRow = {
   created_by_email?: string | null;
   feedback_content?: string | null;
   is_positive?: string | null;
+  is_helpful?: string | null;
   is_admin?: string | null;
   prompt_quality_rating?: string | null;
   rejection_reason?: string | null;
@@ -155,6 +156,7 @@ export function parseFeedbackCsvFile(filePath: string): FeedbackCsvRow[] {
       created_by_email: obj.created_by_email?.trim() || null,
       feedback_content: obj.feedback_content ?? null,
       is_positive: obj.is_positive?.trim() || null,
+      is_helpful: obj.is_helpful?.trim() || null,
       is_admin: obj.is_admin?.trim() || null,
       prompt_quality_rating: obj.prompt_quality_rating?.trim() || null,
       rejection_reason: obj.rejection_reason?.trim() || null,

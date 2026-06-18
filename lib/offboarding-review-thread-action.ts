@@ -93,3 +93,11 @@ export function offboardingActionReadyAtIso(
   if (!created) return null;
   return actionReadyAtFromThreadCreated(created);
 }
+
+/** Pending users with a found Slack thread should move to Thread created. */
+export function shouldPromoteOffboardingStatusToThreadCreated(
+  workflowStatus: OffboardingReviewWorkflowStatus,
+  slackThread: Pick<OffboardingReviewSlackThreadSnapshot, "status">,
+): boolean {
+  return workflowStatus === "pending" && slackThread.status === "found";
+}

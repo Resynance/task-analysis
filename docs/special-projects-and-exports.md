@@ -96,4 +96,12 @@ Archive default: `weekly-slack-summary/slackdump-archive/slackdump.sqlite` (fall
 
 **Roster compare (CSV export):** Export the Google Sheet as CSV, upload on the task-writers dashboard (**Compare sheet export**), and review missing users, dashboard-only users, and field diffs vs the live roster (CSV + manual adds + saved statuses). **Only on dashboard** rows can be copied or downloaded as CSV for pasting into the sheet. Optional **Apply merge** writes changes to `flagged-workers.csv` / `user-statuses.json`. CLI: `npm run offboarding:compare-roster -- --csv export.csv`; write only-on-dashboard rows: `--out-only-on-dashboard path.csv`; apply: `npm run offboarding:sync-roster -- --csv export.csv --apply`.
 
-**Code:** `lib/offboarding-review*.ts`, `lib/offboarding-review-roster-sync.ts`, `components/offboarding-review-dashboard.tsx`, APIs under `app/api/special-projects/offboarding-review/`.
+**Generate all reports:** Server-side **investigate run** orchestrator (`POST /api/special-projects/offboarding-review/investigate`) chains authenticity → similarity → templating, then conditional feedback-follow-through and high-rejection steps from roster flag notes. Progress is persisted under `projects/offboarding-review/investigate-runs/`; poll with `GET ?runId=`. Interrupted `running` runs resume via `POST /api/special-projects/offboarding-review/investigate/resume` (all active runs, or one `runId`); the dashboard calls this on load and re-attaches step progress polling.
+
+**Code:** `lib/offboarding-review*.ts`, `lib/offboarding-review-investigate-run.ts`, `lib/offboarding-review-roster-sync.ts`, `components/offboarding-review-dashboard.tsx`, APIs under `app/api/special-projects/offboarding-review/`.
+
+## Task vs user story alignment (`/special-projects/task-user-story-alignment`)
+
+Compare production task prompts to their user-story scenario text for a selected project across all environments. Results include a per-environment breakdown. User stories resolve from `extra.user_story` or `scenarios/<env>.json`. Heuristic keyword coverage flags likely mismatches; optional LLM review labels alignment as strong, partial, weak, or contradicts.
+
+**Code:** `lib/task-user-story-alignment.ts`, `lib/resolve-prompt-user-story.ts`, `app/api/special-projects/task-user-story-alignment/run/route.ts`, `components/task-user-story-alignment-panel.tsx`.

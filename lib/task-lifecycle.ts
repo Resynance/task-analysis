@@ -4,6 +4,13 @@
  */
 
 const PRODUCTION = "production";
+const DISCARDED = "discarded";
+
+export function isDiscardedTaskLifecycleStatus(
+  status: string | null | undefined,
+): boolean {
+  return (status?.trim().toLowerCase() ?? "") === DISCARDED;
+}
 
 export function isProductionTaskLifecycleStatus(
   status: string | null | undefined,

@@ -4,7 +4,7 @@ const EMAIL_RE =
   /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const FLEET_USER_ID_RE =
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const SLACK_MENTION_RE = /<@(U[A-Z0-9]+)>/g;
+const SLACK_MENTION_RE = /<@(U[A-Z0-9]+)(?:\|[^>]+)?>/g;
 const WRITER_LABEL_RE =
   /(?:^|\n)\s*(?:[-*•]\s*)?(?:writer|designer|user|author|flagged(?:\s+writer)?)\s*[:\-–]\s*([^\n<@(,]{2,120})/gi;
 /** Repeat-QA Monitor title line in #writer-quality-alerts. */
@@ -38,6 +38,8 @@ export type ParsedFlaggedIdentity = {
   email: string | null;
   fleetUserId: string | null;
   nameHint: string | null;
+  /** Primary Slack member id when the alert only mentions `<@U…>` tokens. */
+  slackUserId: string | null;
   slackUserIds: string[];
   events: WriterQualityFlagEvent[];
 };
@@ -106,6 +108,12 @@ export function messageLooksLikeAlert(text: string): boolean {
   if (extractEmails(text).length > 0 && /\b(writer|user|flag|alert|task)\b/i.test(text)) {
     return true;
   }
+  if (
+    extractSlackMentions(text).length > 0 &&
+    /\b(check|review|hours?|flag|alert|quality|writer|task)\b/i.test(text)
+  ) {
+    return true;
+  }
   return WRITER_LABEL_RE.test(text);
 }
 
@@ -119,10 +127,12 @@ function identityKey(input: {
   email: string | null;
   fleetUserId: string | null;
   nameHint: string | null;
+  slackUserId: string | null;
 }): string {
   if (input.email) return `email:${input.email}`;
   if (input.fleetUserId) return `id:${input.fleetUserId}`;
   if (input.nameHint) return `name:${input.nameHint.toLowerCase()}`;
+  if (input.slackUserId) return `slack:${input.slackUserId}`;
   return "unknown";
 }
 
@@ -147,6 +157,7 @@ export function parseFlaggedWritersFromChannelMessages(
       email: string | null;
       fleetUserId: string | null;
       nameHint: string | null;
+      slackUserId: string | null;
     }> = [];
 
     if (emails.length > 0) {
@@ -157,15 +168,35 @@ export function parseFlaggedWritersFromChannelMessages(
           email,
           fleetUserId: fleetIdForEmail,
           nameHint: null,
+          slackUserId: null,
         });
       }
     } else if (fleetUserIds.length > 0) {
       for (const fleetUserId of fleetUserIds) {
-        identities.push({ email: null, fleetUserId, nameHint: null });
+        identities.push({
+          email: null,
+          fleetUserId,
+          nameHint: null,
+          slackUserId: null,
+        });
       }
     } else if (nameHints.length > 0) {
       for (const nameHint of nameHints) {
-        identities.push({ email: null, fleetUserId: null, nameHint });
+        identities.push({
+          email: null,
+          fleetUserId: null,
+          nameHint,
+          slackUserId: null,
+        });
+      }
+    } else if (slackUserIds.length > 0) {
+      for (const slackUserId of slackUserIds) {
+        identities.push({
+          email: null,
+          fleetUserId: null,
+          nameHint: null,
+          slackUserId,
+        });
       }
     } else {
       continue;
@@ -197,6 +228,7 @@ export function parseFlaggedWritersFromChannelMessages(
         email: id.email,
         fleetUserId: id.fleetUserId,
         nameHint: id.nameHint,
+        slackUserId: id.slackUserId,
         slackUserIds: [...slackUserIds],
         events: [event],
       });

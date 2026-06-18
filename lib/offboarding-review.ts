@@ -29,6 +29,8 @@ import {
   getOffboardingReviewCsvAbsolutePath,
   type OffboardingReviewRoster,
 } from "@/lib/offboarding-review-roster";
+import { searchFleetTeamProfiles } from "@/lib/fleet-profiles-lookup";
+import { loadOffboardingFleetProfileCacheMap } from "@/lib/offboarding-review-fleet-profile-cache";
 import { loadUserLookupProfiles } from "@/lib/users-lookup";
 import {
   appendOffboardingReviewAddedUser,
@@ -36,9 +38,18 @@ import {
 } from "@/lib/offboarding-review-added-users";
 import { enrichOffboardingAddedUsersWithFlagTaskIds } from "@/lib/offboarding-review-flag-task-ids";
 import {
+  isOffboardingReviewUserRemoved,
+  loadOffboardingReviewRemovedUsers,
+} from "@/lib/offboarding-review-removed-users";
+import {
   emptyOffboardingFeedbackFollowThroughSnapshot,
   offboardingFeedbackFollowThroughSnapshotFromAnalysis,
 } from "@/lib/offboarding-review-feedback-follow-through-snapshot";
+import {
+  emptyOffboardingHighRejectionSnapshot,
+  offboardingHighRejectionSnapshotFromReport,
+} from "@/lib/offboarding-review-high-rejection-snapshot";
+import { loadOffboardingHighRejectionReport } from "@/lib/offboarding-review-high-rejection-store";
 import { loadOffboardingRecentTasksFeedbackAnalysis } from "@/lib/offboarding-recent-tasks-feedback-analysis-store";
 import {
   loadOffboardingReviewUserStatuses,
@@ -64,6 +75,7 @@ import {
   resolveOffboardingReviewUserQuery,
 } from "@/lib/offboarding-review-user-lookup";
 import {
+  applyOffboardingFleetProfileIdentity,
   OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS,
   offboardingPersonDedupeKey,
   offboardingPrimaryAuthenticitySnapshot,
@@ -74,6 +86,9 @@ import {
   type OffboardingReviewSlackThreadSnapshot,
   type OffboardingReviewUserLookupMatch,
 } from "@/lib/offboarding-review-shared";
+import {
+  emptyOffboardingSlackReactionFlagSummary,
+} from "@/lib/offboarding-review-slack-reaction-flags";
 import { slackThreadTsToIso } from "@/lib/offboarding-review-thread-action";
 
 export {
@@ -97,6 +112,8 @@ export {
 export {
   upsertOffboardingReviewUserStatus,
 } from "@/lib/offboarding-review-user-statuses";
+
+export { removeOffboardingReviewUserFromDashboard } from "@/lib/offboarding-review-remove-user";
 
 const OFFBOARDING_REVIEW_RESULTS_RELATIVE_DEFAULT =
   "projects/offboarding-review/results.json";
@@ -161,6 +178,7 @@ function defaultResultSnapshot(): OffboardingReviewResultSnapshot {
       threadCreatedAtIso: null,
       previewText: null,
       matchCount: 0,
+      reactionFlags: emptyOffboardingSlackReactionFlagSummary(),
       error: null,
     },
   };
@@ -175,7 +193,11 @@ function normalizeSlackThreadSnapshot(
     merged.threadCreatedAtIso?.trim() ||
     slackThreadTsToIso(merged.threadTs) ||
     null;
-  return { ...merged, threadCreatedAtIso };
+  return {
+    ...merged,
+    threadCreatedAtIso,
+    reactionFlags: merged.reactionFlags ?? emptyOffboardingSlackReactionFlagSummary(),
+  };
 }
 
 function normalizeResultSnapshot(
@@ -387,6 +409,7 @@ function buildOffboardingPerson(input: {
       input.userId,
       input.csvEmail,
     ),
+    highRejectionReport: highRejectionSnapshotFromUser(input.userId, input.csvEmail),
     results:
       normalizeResultSnapshot(
         resultKey ? input.snapshotFile.byUserKey[resultKey] : undefined,
@@ -447,6 +470,13 @@ function feedbackFollowThroughSnapshotFromUser(
   );
 }
 
+function highRejectionSnapshotFromUser(userId: string | null, csvEmail: string | null) {
+  if (!userId) return emptyOffboardingHighRejectionSnapshot();
+  return offboardingHighRejectionSnapshotFromReport(
+    loadOffboardingHighRejectionReport({ userId, email: csvEmail }),
+  );
+}
+
 function expertTaskStatsSnapshotFromRecord(
   record: ReturnType<typeof loadOffboardingExpertTaskStatsByUserId>[string] | undefined,
 ): OffboardingReviewExpertTaskStatsSnapshot {
@@ -504,6 +534,40 @@ export function searchOffboardingReviewUsers(
   return lookupOffboardingReviewUsers(query, loadUserLookupProfiles());
 }
 
+function mergeOffboardingReviewUserLookupMatches(
+  local: OffboardingReviewUserLookupMatch[],
+  fleet: OffboardingReviewUserLookupMatch[],
+  limit = 15,
+): OffboardingReviewUserLookupMatch[] {
+  const merged = new Map<string, OffboardingReviewUserLookupMatch>();
+  for (const match of [...local, ...fleet]) {
+    const key = match.userId.toLowerCase();
+    if (!merged.has(key)) {
+      merged.set(key, match);
+    }
+  }
+  return [...merged.values()].slice(0, limit);
+}
+
+export async function searchOffboardingReviewUsersWithFleet(
+  query: string,
+  cookie: string,
+): Promise<OffboardingReviewUserLookupMatch[]> {
+  const local = searchOffboardingReviewUsers(query);
+  try {
+    const fleetProfiles = await searchFleetTeamProfiles({ cookie, query });
+    const fleet = fleetProfiles.map((profile) => ({
+      userId: profile.userId,
+      displayName: profile.fullName,
+      email: profile.email,
+      source: "fleet" as const,
+    }));
+    return mergeOffboardingReviewUserLookupMatches(local, fleet);
+  } catch {
+    return local;
+  }
+}
+
 export async function addOffboardingReviewUser(
   prisma: PrismaClient,
   input: {
@@ -544,6 +608,7 @@ export async function addOffboardingReviewUser(
     providedFeedback: null,
     qaFeedbackConflicts: offboardingQaFeedbackConflictsSnapshotFromAnalysis(null),
     feedbackFollowThrough: emptyOffboardingFeedbackFollowThroughSnapshot(),
+    highRejectionReport: emptyOffboardingHighRejectionSnapshot(),
     results: defaultResultSnapshot(),
     workflowStatus: "pending",
     monitoringStartedAtIso: null,
@@ -631,6 +696,7 @@ export async function addOffboardingReviewUserByQuery(
   query: string,
   notes?: string | null,
   roster: OffboardingReviewRoster = "task_writers",
+  options: { cookie?: string | null } = {},
 ): Promise<
   | { kind: "added"; person: OffboardingReviewPerson; alreadyOnDashboard: boolean }
   | { kind: "ambiguous"; matches: OffboardingReviewUserLookupMatch[] }
@@ -639,8 +705,28 @@ export async function addOffboardingReviewUserByQuery(
   const profiles = loadUserLookupProfiles();
   const resolved = resolveOffboardingReviewUserQuery(query, profiles);
   if (!resolved) {
-    const matches = lookupOffboardingReviewUsers(query, profiles);
+    const localMatches = lookupOffboardingReviewUsers(query, profiles);
+    const cookie = options.cookie?.trim();
+    const matches =
+      cookie && localMatches.length === 0
+        ? await searchOffboardingReviewUsersWithFleet(query, cookie)
+        : localMatches;
     if (matches.length === 0) return { kind: "not_found" };
+    if (matches.length === 1) {
+      const match = matches[0]!;
+      const result = await addOffboardingReviewUser(prisma, {
+        userId: match.userId,
+        notes,
+        roster,
+        displayName: match.displayName,
+        email: match.email,
+      });
+      return {
+        kind: "added",
+        person: result.person,
+        alreadyOnDashboard: result.alreadyOnDashboard,
+      };
+    }
     return { kind: "ambiguous", matches };
   }
   const result = await addOffboardingReviewUser(prisma, {
@@ -671,6 +757,7 @@ export async function loadOffboardingReviewDashboard(
   const nonEmptyRows = rows.filter((row) => row.some((cell) => cell.trim().length > 0));
 
   const profiles = loadUserLookupProfiles();
+  const fleetProfileCache = loadOffboardingFleetProfileCacheMap();
   const profileByEmail = new Map(
     profiles
       .filter((p) => p.email)
@@ -682,11 +769,12 @@ export async function loadOffboardingReviewDashboard(
   const snapshotFile = readResultsSnapshotFile();
   const statusByUserKey = loadOffboardingReviewUserStatuses(roster);
   const notesByUserKey = loadOffboardingReviewUserNotes(roster);
+  const removedUsers = loadOffboardingReviewRemovedUsers(roster);
   const promptStatsByUserId = await buildPromptStatsByUserId(prisma);
   const expertTaskStatsByUserId = loadOffboardingExpertTaskStatsByUserId();
   const deduped = new Map<string, OffboardingReviewPerson>();
 
-  if (nonEmptyRows.length > 0) {
+  if (roster !== "task_writers" && nonEmptyRows.length > 0) {
     const normalizedHeader = nonEmptyRows[0]!.map(normalizeKey);
     const nameIndex = normalizedHeader.findIndex((h) => h === "name");
     const emailIndex = normalizedHeader.findIndex((h) => h === "email");
@@ -694,15 +782,32 @@ export async function loadOffboardingReviewDashboard(
     const sourceIndex = normalizedHeader.findIndex((h) => h === "source");
     const notesIndex = normalizedHeader.findIndex((h) => h === "notes");
     const taskIdsIndex = normalizedHeader.findIndex((h) => h === "relevant_task_ids");
+    const userIdIndex = normalizedHeader.findIndex(
+      (h) => h === "user_id" || h === "fleet_user_id" || h === "profile_id",
+    );
 
     const dataRows = nonEmptyRows.slice(1);
     for (const [idx, row] of dataRows.entries()) {
       const csvName = nameIndex >= 0 ? normalizeCsvValue(row[nameIndex]) : null;
       const csvEmail =
         emailIndex >= 0 ? normalizeCsvValue(row[emailIndex])?.toLowerCase() ?? null : null;
-      if (!csvName && !csvEmail) continue;
+      const explicitUserId =
+        userIdIndex >= 0 ? normalizeCsvValue(row[userIdIndex])?.toLowerCase() ?? null : null;
+      if (!csvName && !csvEmail && !explicitUserId) continue;
       const profile = csvEmail ? profileByEmail.get(csvEmail) : undefined;
-      const userId = profile?.id ?? null;
+      const userId = explicitUserId ?? profile?.id ?? null;
+      const fleetCached = userId ? fleetProfileCache.get(userId.toLowerCase()) : undefined;
+      const identity = applyOffboardingFleetProfileIdentity({
+        userId,
+        csvName,
+        matchedDisplayName: profile?.fullName ?? null,
+        csvEmail,
+        usersJsonFullName: profile?.fullName ?? null,
+        usersJsonEmail: profile?.email?.toLowerCase() ?? null,
+        fleetProfile: fleetCached
+          ? { fullName: fleetCached.fullName, email: fleetCached.email }
+          : null,
+      });
       const promptStats = userId ? promptStatsByUserId.get(userId.toLowerCase()) : undefined;
       const expertTaskStats = userId
         ? expertTaskStatsSnapshotFromRecord(expertTaskStatsByUserId[userId.toLowerCase()])
@@ -711,10 +816,10 @@ export async function loadOffboardingReviewDashboard(
         deduped,
         buildOffboardingPerson({
           id: `offboarding-csv-${roster}-${idx + 1}`,
-          csvName,
-          csvEmail,
+          csvName: identity.csvName,
+          csvEmail: identity.csvEmail,
           userId,
-          matchedDisplayName: profile?.fullName ?? null,
+          matchedDisplayName: identity.matchedDisplayName,
           conclusion: conclusionIndex >= 0 ? normalizeCsvValue(row[conclusionIndex]) : null,
           source: sourceIndex >= 0 ? normalizeCsvValue(row[sourceIndex]) : null,
           notes: notesIndex >= 0 ? normalizeCsvValue(row[notesIndex]) : null,
@@ -736,8 +841,19 @@ export async function loadOffboardingReviewDashboard(
   );
   for (const [idx, entry] of manualEntries.entries()) {
     const profile = profileById.get(entry.userId.toLowerCase());
-    const email = entry.email ?? profile?.email?.toLowerCase() ?? null;
+    const fleetCached = fleetProfileCache.get(entry.userId.toLowerCase());
     const userId = profile?.id ?? entry.userId;
+    const identity = applyOffboardingFleetProfileIdentity({
+      userId,
+      csvName: entry.displayName,
+      matchedDisplayName: profile?.fullName ?? entry.displayName,
+      csvEmail: entry.email ?? profile?.email?.toLowerCase() ?? null,
+      usersJsonFullName: profile?.fullName ?? null,
+      usersJsonEmail: profile?.email?.toLowerCase() ?? null,
+      fleetProfile: fleetCached
+        ? { fullName: fleetCached.fullName, email: fleetCached.email }
+        : null,
+    });
     const promptStats = promptStatsByUserId.get(userId.toLowerCase());
     const expertTaskStats = expertTaskStatsSnapshotFromRecord(
       expertTaskStatsByUserId[userId.toLowerCase()],
@@ -746,10 +862,10 @@ export async function loadOffboardingReviewDashboard(
       deduped,
       buildOffboardingPerson({
         id: `offboarding-manual-${roster}-${idx + 1}-${userId}`,
-        csvName: entry.displayName,
-        csvEmail: email,
+        csvName: identity.csvName,
+        csvEmail: identity.csvEmail,
         userId,
-        matchedDisplayName: profile?.fullName ?? entry.displayName,
+        matchedDisplayName: identity.matchedDisplayName,
         conclusion: null,
         source: "Manual",
         notes: entry.notes,
@@ -768,7 +884,11 @@ export async function loadOffboardingReviewDashboard(
     csvPath,
     csvExists,
     roster,
-    users: [...deduped.values()],
+    users: [...deduped.values()].filter(
+      (user) =>
+        user.addedManually ||
+        !isOffboardingReviewUserRemoved(user, removedUsers),
+    ),
     manualUserCount: manualEntries.length,
   };
 }

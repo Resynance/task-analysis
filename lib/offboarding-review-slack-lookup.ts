@@ -4,28 +4,47 @@ import {
   resolveOffboardingReviewSlackSqlitePath,
 } from "@/lib/offboarding-review-slackdump";
 import {
+  offboardingSlackMessagesForThreadSearch,
+  queryOffboardingSlackChannelMessages,
+} from "@/lib/offboarding-review-slack-messages";
+import {
+  emptyOffboardingSlackReactionFlagSummary,
+  extractOffboardingSlackReactionFlagsForThread,
+} from "@/lib/offboarding-review-slack-reaction-flags";
+import {
   slackThreadTsToIso,
 } from "@/lib/offboarding-review-thread-action";
 import {
   findOffboardingSlackThreadForUser,
   type OffboardingSlackThreadSearchInput,
 } from "@/lib/offboarding-review-slack-thread-search";
+import { loadSlackUserDisplayNamesEnriched, replaceSlackUserMentionsInText } from "@/lib/mentorship-slack-users";
+import type { SqliteQuery } from "@/lib/slackdump-mentoring-export";
 import {
   upsertOffboardingResultSnapshot,
   type OffboardingReviewResultSnapshot,
 } from "@/lib/offboarding-review";
 import type { OffboardingReviewSlackThreadSnapshot } from "@/lib/offboarding-review-shared";
-import { queryChannelMessagesWithText } from "@/lib/weekly-slack-summary-messages";
 
 export type OffboardingSlackThreadLookupInput = OffboardingSlackThreadSearchInput & {
   userId: string | null;
   email: string | null;
 };
 
+function resolveSlackThreadMatchPreview<
+  T extends { previewText: string },
+>(match: T, slackDisplayNames: Map<string, string>): T {
+  return {
+    ...match,
+    previewText: replaceSlackUserMentionsInText(match.previewText, slackDisplayNames),
+  };
+}
+
 function toSlackThreadSnapshot(
   match: ReturnType<typeof findOffboardingSlackThreadForUser>,
   checkedAtIso: string,
   error: string | null,
+  reactionFlags = emptyOffboardingSlackReactionFlagSummary(),
 ): OffboardingReviewSlackThreadSnapshot {
   if (error) {
     return {
@@ -36,6 +55,7 @@ function toSlackThreadSnapshot(
       threadCreatedAtIso: null,
       previewText: null,
       matchCount: 0,
+      reactionFlags: emptyOffboardingSlackReactionFlagSummary(),
       error,
     };
   }
@@ -48,6 +68,7 @@ function toSlackThreadSnapshot(
       threadCreatedAtIso: null,
       previewText: null,
       matchCount: 0,
+      reactionFlags: emptyOffboardingSlackReactionFlagSummary(),
       error: null,
     };
   }
@@ -59,6 +80,7 @@ function toSlackThreadSnapshot(
     threadCreatedAtIso: slackThreadTsToIso(match.threadTs),
     previewText: match.previewText,
     matchCount: match.matchCount,
+    reactionFlags,
     error: null,
   };
 }
@@ -87,9 +109,14 @@ export async function lookupOffboardingSlackThreadForUser(
       );
     }
 
-    const messages = queryChannelMessagesWithText(db, channel.channelId);
+    const messages = queryOffboardingSlackChannelMessages(db, channel.channelId);
+    const slackDisplayNames = loadSlackUserDisplayNamesEnriched(
+      db as SqliteQuery,
+      channel.channelId,
+    );
+    const searchRows = offboardingSlackMessagesForThreadSearch(messages);
     const match = findOffboardingSlackThreadForUser(
-      messages,
+      searchRows,
       {
         matchedDisplayName: input.matchedDisplayName,
         csvName: input.csvName,
@@ -97,7 +124,13 @@ export async function lookupOffboardingSlackThreadForUser(
       },
       { channelId: channel.channelId },
     );
-    return toSlackThreadSnapshot(match, checkedAtIso, null);
+    const resolvedMatch = match
+      ? resolveSlackThreadMatchPreview(match, slackDisplayNames)
+      : null;
+    const reactionFlags = resolvedMatch
+      ? extractOffboardingSlackReactionFlagsForThread(messages, resolvedMatch.threadTs)
+      : emptyOffboardingSlackReactionFlagSummary();
+    return toSlackThreadSnapshot(resolvedMatch, checkedAtIso, null, reactionFlags);
   } finally {
     db.close();
   }
@@ -167,11 +200,16 @@ export async function lookupAndSaveOffboardingSlackThreadsForUsers(
       return out;
     }
 
-    const messages = queryChannelMessagesWithText(db, channel.channelId);
+    const messages = queryOffboardingSlackChannelMessages(db, channel.channelId);
+    const slackDisplayNames = loadSlackUserDisplayNamesEnriched(
+      db as SqliteQuery,
+      channel.channelId,
+    );
+    const searchRows = offboardingSlackMessagesForThreadSearch(messages);
 
     for (const user of users) {
       const match = findOffboardingSlackThreadForUser(
-        messages,
+        searchRows,
         {
           matchedDisplayName: user.matchedDisplayName,
           csvName: user.csvName,
@@ -179,7 +217,13 @@ export async function lookupAndSaveOffboardingSlackThreadsForUsers(
         },
         { channelId: channel.channelId },
       );
-      const snapshot = toSlackThreadSnapshot(match, checkedAtIso, null);
+      const resolvedMatch = match
+        ? resolveSlackThreadMatchPreview(match, slackDisplayNames)
+        : null;
+      const reactionFlags = resolvedMatch
+        ? extractOffboardingSlackReactionFlagsForThread(messages, resolvedMatch.threadTs)
+        : emptyOffboardingSlackReactionFlagSummary();
+      const snapshot = toSlackThreadSnapshot(resolvedMatch, checkedAtIso, null, reactionFlags);
       const key = user.userId ?? user.email ?? user.csvEmail ?? user.csvName ?? "unknown";
       out[key] = snapshot;
       if (user.userId || user.email) {

@@ -5,6 +5,8 @@ import {
   getOffboardingReviewUserStatusesAbsolutePath,
   type OffboardingReviewRoster,
 } from "@/lib/offboarding-review-roster";
+import type { OffboardingReviewSlackThreadSnapshot } from "@/lib/offboarding-review-shared";
+import { shouldPromoteOffboardingStatusToThreadCreated } from "@/lib/offboarding-review-thread-action";
 import {
   isOffboardingReviewWorkflowStatus,
   nextOffboardingUserStatusRecord,
@@ -88,6 +90,33 @@ export function offboardingUserStatusStorageKey(input: {
   if (input.userId?.trim()) return `id:${input.userId.trim().toLowerCase()}`;
   if (input.csvEmail?.trim()) return `email:${input.csvEmail.trim().toLowerCase()}`;
   return `row:${input.rowId}`;
+}
+
+export async function promoteOffboardingStatusToThreadCreatedIfNeeded(input: {
+  roster?: OffboardingReviewRoster;
+  userId: string | null;
+  csvEmail: string | null;
+  rowId: string;
+  workflowStatus: OffboardingReviewWorkflowStatus;
+  slackThread: OffboardingReviewSlackThreadSnapshot;
+}): Promise<OffboardingReviewUserStatusRecord | null> {
+  if (
+    !shouldPromoteOffboardingStatusToThreadCreated(
+      input.workflowStatus,
+      input.slackThread,
+    )
+  ) {
+    return null;
+  }
+
+  const { record } = await upsertOffboardingReviewUserStatus({
+    roster: input.roster,
+    userId: input.userId,
+    csvEmail: input.csvEmail,
+    rowId: input.rowId,
+    status: "thread_created",
+  });
+  return record;
 }
 
 export async function upsertOffboardingReviewUserStatus(input: {

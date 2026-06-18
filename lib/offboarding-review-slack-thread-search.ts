@@ -51,7 +51,10 @@ export function buildSlackThreadPermalink(input: {
   return `https://${workspace}.slack.com/archives/${channelId}/p${tsForUrl}?thread_ts=${threadTs}&cid=${channelId}`;
 }
 
-function messageMatchesTerms(text: string, terms: string[]): boolean {
+export function slackMessageTextMatchesSearchTerms(
+  text: string,
+  terms: string[],
+): boolean {
   for (const term of terms) {
     if (term.includes("@")) {
       if (text.toLowerCase().includes(term)) return true;
@@ -64,8 +67,12 @@ function messageMatchesTerms(text: string, terms: string[]): boolean {
   return false;
 }
 
+function messageMatchesTerms(text: string, terms: string[]): boolean {
+  return slackMessageTextMatchesSearchTerms(text, terms);
+}
+
 function threadRootTs(msg: WeeklySlackMessageRow): string {
-  return msg.threadTs?.trim() || String(msg.ts);
+  return msg.threadTs?.trim() || msg.tsRaw?.trim() || String(msg.ts);
 }
 
 function previewText(text: string, maxLen = 120): string {
@@ -86,7 +93,9 @@ export function findOffboardingSlackThreadForUser(
   const terms = buildOffboardingSlackSearchTerms(input);
   if (terms.length === 0) return null;
 
-  const messagesByTs = new Map(messages.map((m) => [String(m.ts), m] as const));
+  const messagesByTs = new Map(
+    messages.map((m) => [m.tsRaw?.trim() || String(m.ts), m] as const),
+  );
   const byThread = new Map<string, WeeklySlackMessageRow[]>();
 
   for (const msg of messages) {

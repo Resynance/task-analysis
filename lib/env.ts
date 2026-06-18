@@ -42,8 +42,8 @@ export function getLlmEnvDefaults() {
     process.env.OPENAI_API_KEY?.trim() ||
     null;
 
-  const openrouterProviderOrderRaw =
-    process.env.OPENROUTER_PROVIDER_ORDER ?? "parasail/fp8";
+  // Empty default: do not pin a provider unless OPENROUTER_PROVIDER_ORDER is set explicitly.
+  const openrouterProviderOrderRaw = process.env.OPENROUTER_PROVIDER_ORDER ?? "";
 
   return {
     provider,
@@ -56,7 +56,7 @@ export function getLlmEnvDefaults() {
     ),
     openrouterProviderAllowFallbacks: parseOpenRouterProviderAllowFallbacks(
       process.env.OPENROUTER_PROVIDER_ALLOW_FALLBACKS,
-      false,
+      true,
     ),
     openrouterApiKey: process.env.OPENROUTER_API_KEY?.trim() ?? null,
     lmstudioBaseUrl:

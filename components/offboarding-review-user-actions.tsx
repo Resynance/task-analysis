@@ -18,10 +18,13 @@ import {
   OffboardingReviewQaConflictsModal,
   type OffboardingReviewQaConflictsModalHandle,
 } from "@/components/offboarding-review-qa-conflicts-modal";
+import { OffboardingReviewInvestigateProgress } from "@/components/offboarding-review-investigate-progress";
 import {
   OffboardingReviewRecentTasksModal,
   type OffboardingReviewRecentTasksModalHandle,
 } from "@/components/offboarding-review-recent-tasks-modal";
+import { investigateRunSummaryLabel } from "@/lib/offboarding-review-investigate-run-display";
+import type { OffboardingInvestigateRun } from "@/lib/offboarding-review-investigate-run-types";
 import {
   offboardingUserHasExportableReports,
   type OffboardingReviewDashboardVariant,
@@ -37,6 +40,7 @@ type WriterActionsProps = {
   running: boolean;
   pangramWriterRunning: boolean;
   generateAllReportsLoading: boolean;
+  investigateRun?: OffboardingInvestigateRun | null;
   templatingRunning: boolean;
   templatingPdfLoading: boolean;
   similarityPdfLoading: boolean;
@@ -53,6 +57,10 @@ type WriterActionsProps = {
   onOpenFeedbackFollowThroughPdf: () => void;
   feedbackFollowThroughRunning: boolean;
   feedbackFollowThroughPdfLoading: boolean;
+  onRunHighRejectionReport: () => void;
+  onOpenHighRejectionPdf: () => void;
+  highRejectionRunning: boolean;
+  highRejectionPdfLoading: boolean;
   onOpenSimilarityPdf: () => void;
   onOpenTemplatingPdf: () => void;
   onExportAllReports: () => void;
@@ -62,6 +70,8 @@ type WriterActionsProps = {
   ) => void;
   onError: (message: string) => void;
   onFeedbackFetched?: (snapshot: OffboardingReviewProvidedFeedbackSnapshot) => void;
+  onRemoveFromDashboard?: () => void | Promise<void>;
+  removeFromDashboardPending?: boolean;
 };
 
 type QaActionsProps = {
@@ -87,10 +97,12 @@ function MenuItem({
   children,
   disabled,
   onClick,
+  tone = "default",
 }: {
   children: string;
   disabled?: boolean;
   onClick: () => void;
+  tone?: "default" | "danger";
 }) {
   return (
     <button
@@ -98,7 +110,9 @@ function MenuItem({
       role="menuitem"
       disabled={disabled}
       onClick={onClick}
-      className="block w-full px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+      className={`block w-full px-3 py-2 text-left text-xs transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 ${
+        tone === "danger" ? "text-rose-300 hover:text-rose-200" : "text-zinc-200"
+      }`}
     >
       {children}
     </button>
@@ -133,6 +147,7 @@ export function OffboardingReviewUserActions(props: Props) {
       promptCount: user.promptCount,
       results: user.results,
       feedbackFollowThrough: user.feedbackFollowThrough,
+      highRejectionReport: user.highRejectionReport,
     });
   const analysisBusy =
     writerProps != null &&
@@ -141,7 +156,8 @@ export function OffboardingReviewUserActions(props: Props) {
       writerProps.generateAllReportsLoading ||
       writerProps.templatingRunning ||
       writerProps.similarityPdfLoading ||
-      writerProps.feedbackFollowThroughRunning);
+      writerProps.feedbackFollowThroughRunning ||
+      writerProps.highRejectionRunning);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -303,7 +319,9 @@ export function OffboardingReviewUserActions(props: Props) {
         {getTasksPhase === "tasks"
           ? "Retrieving tasks…"
           : getTasksPhase === "reports" || writer.generateAllReportsLoading
-            ? "Generating reports…"
+            ? writer.investigateRun
+              ? investigateRunSummaryLabel(writer.investigateRun)
+              : "Generating reports…"
             : "Actions"}
         <span className="text-[10px] text-zinc-500" aria-hidden>
           {menuOpen ? "▴" : "▾"}
@@ -327,7 +345,9 @@ export function OffboardingReviewUserActions(props: Props) {
             {getTasksPhase === "tasks"
               ? "Retrieving tasks…"
               : getTasksPhase === "reports"
-                ? "Generating reports…"
+                ? writer.investigateRun
+                  ? investigateRunSummaryLabel(writer.investigateRun)
+                  : "Generating reports…"
                 : "Get My Tasks"}
           </MenuItem>
           <MenuItem
@@ -400,6 +420,21 @@ export function OffboardingReviewUserActions(props: Props) {
           </MenuItem>
           <MenuItem
             disabled={
+              disabled ||
+              writer.highRejectionPdfLoading ||
+              user.highRejectionReport.status !== "completed"
+            }
+            onClick={() => {
+              writer.onOpenHighRejectionPdf();
+              closeMenu();
+            }}
+          >
+            {writer.highRejectionPdfLoading
+              ? "Opening task rejection PDF…"
+              : "Export task rejection PDF"}
+          </MenuItem>
+          <MenuItem
+            disabled={
               disabled || writer.combinedReportsLoading || !canExportAllReports
             }
             onClick={() => {
@@ -423,19 +458,10 @@ export function OffboardingReviewUserActions(props: Props) {
             }}
           >
             {writer.generateAllReportsLoading
-              ? "Generating all reports…"
+              ? writer.investigateRun
+                ? investigateRunSummaryLabel(writer.investigateRun)
+                : "Generating all reports…"
               : "Generate all reports"}
-          </MenuItem>
-          <MenuItem
-            disabled={disabled || analysisBusy}
-            onClick={() => {
-              writer.onRunAuthenticity();
-              closeMenu();
-            }}
-          >
-            {writer.running
-              ? "Starting report…"
-              : writer.authenticityRunLabel}
           </MenuItem>
           <MenuItem
             disabled={disabled || analysisBusy}
@@ -447,6 +473,17 @@ export function OffboardingReviewUserActions(props: Props) {
             {writer.pangramWriterRunning
               ? "Starting Pangram report…"
               : writer.pangramWriterAuthenticityRunLabel}
+          </MenuItem>
+          <MenuItem
+            disabled={disabled || analysisBusy}
+            onClick={() => {
+              writer.onRunAuthenticity();
+              closeMenu();
+            }}
+          >
+            {writer.running
+              ? "Starting report…"
+              : writer.authenticityRunLabel}
           </MenuItem>
           <MenuItem
             disabled={disabled || analysisBusy}
@@ -477,7 +514,40 @@ export function OffboardingReviewUserActions(props: Props) {
               ? "Running feedback follow-through…"
               : "Run feedback follow-through"}
           </MenuItem>
+          <MenuItem
+            disabled={disabled || analysisBusy}
+            onClick={() => {
+              writer.onRunHighRejectionReport();
+              closeMenu();
+            }}
+          >
+            {writer.highRejectionRunning
+              ? "Running task rejection report…"
+              : "Run task rejection report"}
+          </MenuItem>
+
+          {writer.onRemoveFromDashboard ? (
+            <>
+              <div className="my-1 border-t border-zinc-800/80" />
+              <MenuItem
+                disabled={writer.removeFromDashboardPending}
+                tone="danger"
+                onClick={() => {
+                  void writer.onRemoveFromDashboard?.();
+                  closeMenu();
+                }}
+              >
+                {writer.removeFromDashboardPending
+                  ? "Removing from dashboard…"
+                  : "Remove from dashboard"}
+              </MenuItem>
+            </>
+          ) : null}
         </div>
+      ) : null}
+
+      {writer.generateAllReportsLoading && writer.investigateRun ? (
+        <OffboardingReviewInvestigateProgress run={writer.investigateRun} />
       ) : null}
 
       {error ? (

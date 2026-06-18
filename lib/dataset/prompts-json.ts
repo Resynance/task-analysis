@@ -30,6 +30,16 @@ export const taskRowSchema = z.object({
   task_scenario_id: z.number().optional(),
   scenario_title: z.string().optional(),
   user_story: z.string().optional(),
+  /** Aggregated writer notes from Fleet revision versions (resubmission_notes). */
+  revision_writer_notes: z.string().optional(),
+  revision_writer_notes_by_version: z
+    .array(
+      z.object({
+        version_no: z.number().nullable(),
+        notes: z.string(),
+      }),
+    )
+    .optional(),
   eval_task_versions: evalVersionSchema.nullish(),
 });
 
@@ -303,6 +313,13 @@ export function buildExtra(
     task_scenario_id: row.task_scenario_id ?? null,
     scenario_title: row.scenario_title ?? null,
     user_story: row.user_story ?? null,
+    revision_writer_notes: row.revision_writer_notes?.trim()
+      ? row.revision_writer_notes.trim()
+      : null,
+    revision_writer_notes_by_version:
+      row.revision_writer_notes_by_version?.length
+        ? row.revision_writer_notes_by_version
+        : null,
     eval_task_versions: v
       ? {
           id: v.id,

@@ -1,5 +1,7 @@
+import { fleetDashboardTaskLinkHtml } from "@/lib/fleet-expert-profile-url";
 import type { FleetRecentTaskSummary } from "@/lib/fleet-user-recent-tasks";
 import type { FleetRecentTaskTimelineEntry } from "@/lib/fleet-recent-task-timeline";
+import { revisionWriterNotesFromVersion } from "@/lib/fleet-recent-task-timeline";
 import {
   buildFeedbackFollowThroughAnalysisSectionHtml,
   OFFBOARDING_FEEDBACK_FOLLOW_THROUGH_ANALYSIS_STYLES,
@@ -48,9 +50,15 @@ function projectLabel(task: FleetRecentTaskSummary): string {
 
 function buildTimelineEntryHtml(entry: FleetRecentTaskTimelineEntry): string {
   if (entry.kind === "version") {
+    const writerNotes = revisionWriterNotesFromVersion(entry)?.trim();
+    const writerNotesHtml = writerNotes
+      ? `<div class="timeline-label writer-notes-label">Writer notes</div>
+  <pre class="prompt writer-notes">${escapeHtml(writerNotes)}</pre>`
+      : "";
     return `<div class="timeline-entry version">
   <div class="timeline-label">Version ${escapeHtml(String(entry.versionNo ?? "?"))}${entry.envKey ? ` · ${escapeHtml(entry.envKey)}` : ""} · ${escapeHtml(formatDate(entry.createdAt))}</div>
   <pre class="prompt">${escapeHtml(entry.prompt?.trim() || "—")}</pre>
+  ${writerNotesHtml}
 </div>`;
   }
 
@@ -71,6 +79,8 @@ function buildTimelineEntryHtml(entry: FleetRecentTaskTimelineEntry): string {
 }
 
 function buildTaskHtml(task: FleetRecentTaskSummary, index: number): string {
+  const label = task.key ?? task.id;
+  const taskTitle = fleetDashboardTaskLinkHtml(task.id, label, escapeHtml);
   const timelineHtml =
     task.timeline.length > 0
       ? task.timeline.map(buildTimelineEntryHtml).join("\n")
@@ -78,7 +88,7 @@ function buildTaskHtml(task: FleetRecentTaskSummary, index: number): string {
 
   return `<article class="task">
   <div class="task-head">
-    <strong>${index + 1}. ${escapeHtml(task.key ?? task.id)}</strong>
+    <strong>${index + 1}. ${taskTitle}</strong>
   </div>
   <table class="meta-table">
     <tr><th>Project</th><td>${escapeHtml(projectLabel(task))}</td></tr>
@@ -123,6 +133,8 @@ export function buildOffboardingRecentTasksReportHtml(
   .meta-table { border-collapse: collapse; font-size: 9.5pt; margin: 0 0 6pt; width: 100%; }
   .meta-table th { color: #71717a; font-weight: 600; padding: 3pt 8pt 3pt 0; text-align: left; vertical-align: top; width: 22%; }
   .meta-table td { padding: 3pt 0; vertical-align: top; }
+  a { color: #1d4ed8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .timeline { display: flex; flex-direction: column; gap: 8pt; margin-top: 6pt; }
   .timeline-entry { border-radius: 5px; padding: 8pt; page-break-inside: avoid; }
   .timeline-entry.version { background: #f8fafc; border: 1px solid #e2e8f0; }
@@ -130,6 +142,17 @@ export function buildOffboardingRecentTasksReportHtml(
   .timeline-entry.feedback.positive { background: #ecfdf5; border-color: #a7f3d0; }
   .timeline-label { color: #52525b; font-size: 8.5pt; font-weight: 600; margin-bottom: 4pt; text-transform: uppercase; letter-spacing: 0.03em; }
   .prompt, .feedback-body { background: #fff; border: 1px solid #e4e4e7; border-radius: 4px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 8.5pt; line-height: 1.35; margin: 0; padding: 7pt; white-space: pre-wrap; word-break: break-word; }
+  .writer-notes-label { margin-top: 6pt; }
+  .writer-notes {
+    background: #fafafa;
+    border-color: #d4d4d8;
+    margin-top: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .timeline-entry { min-width: 0; max-width: 100%; }
   .empty { color: #71717a; font-size: 9pt; margin: 0; }
   ${OFFBOARDING_FEEDBACK_FOLLOW_THROUGH_ANALYSIS_STYLES}
   .hint { border: 1px dashed #d4d4d8; border-radius: 6px; color: #71717a; font-size: 9pt; margin-top: 18pt; padding: 8pt; }

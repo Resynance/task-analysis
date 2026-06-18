@@ -33,7 +33,10 @@ import { OffboardingReviewBulkIngestMissingTasks } from "@/components/offboardin
 import { OffboardingReviewScaledTableShell } from "@/components/offboarding-review-scaled-table-shell";
 import { OffboardingReviewSlackControls } from "@/components/offboarding-review-slack-controls";
 import { OffboardingReviewStatusSelect } from "@/components/offboarding-review-status-select";
+import { OffboardingReviewInvestigateProgress } from "@/components/offboarding-review-investigate-progress";
 import { OffboardingReviewUserActions } from "@/components/offboarding-review-user-actions";
+import { investigateRunSummaryLabel } from "@/lib/offboarding-review-investigate-run-display";
+import type { OffboardingInvestigateRun } from "@/lib/offboarding-review-investigate-run-types";
 import { parseOffboardingFetchJson } from "@/lib/offboarding-review-fetch";
 import {
   offboardingReviewActivePath,
@@ -46,12 +49,23 @@ import {
   overallFirstDraftAhtSeconds,
 } from "@/lib/fleet-expert-first-draft-aht";
 import { feedbackFollowThroughSummaryText } from "@/lib/offboarding-review-feedback-follow-through-snapshot";
-import type { OffboardingReviewFeedbackFollowThroughSnapshot } from "@/lib/offboarding-review-shared";
+import {
+  downloadOffboardingHighRejectionPdf,
+  type OffboardingHighRejectionPdfInput,
+} from "@/lib/offboarding-review-high-rejection-pdf";
+import { highRejectionSummaryText } from "@/lib/offboarding-review-high-rejection-snapshot";
+import type {
+  OffboardingReviewFeedbackFollowThroughSnapshot,
+  OffboardingReviewHighRejectionSnapshot,
+} from "@/lib/offboarding-review-shared";
 import {
   filterOffboardingReviewUsers,
   formatAvgCreationTimePerTask,
   offboardingPersonDedupeKey,
   offboardingPrimaryAuthenticitySnapshot,
+  offboardingReviewPersonLabel,
+  offboardingUserNeedsFleetProfileResolution,
+  personFlaggedForHighTaskRejectionRate,
   personFlaggedForIgnoringFeedback,
   type OffboardingReviewDashboardVariant,
   type OffboardingReviewExpertTaskStatsSnapshot,
@@ -62,6 +76,14 @@ import {
   type OffboardingReviewSlackThreadSnapshot,
 } from "@/lib/offboarding-review-shared";
 import type { OffboardingReviewSlackArchiveStatus } from "@/lib/offboarding-review-slackdump";
+import { formatOffboardingSlackReactionFlagSummary } from "@/lib/offboarding-review-slack-reaction-flags";
+import {
+  downloadOffboardingSlackFlagReportPdf,
+} from "@/lib/offboarding-review-slack-flag-report-pdf";
+import {
+  downloadOffboardingSlackNoReactionCsv,
+} from "@/lib/offboarding-review-slack-no-reaction-csv";
+import type { OffboardingSlackFlagReport } from "@/lib/offboarding-review-slack-flag-report-types";
 import {
   formatOffboardingThreadCreatedLabel,
   isOffboardingActionReady24h,
@@ -104,6 +126,28 @@ function offboardingFeedbackFollowThroughReportBody(user: OffboardingReviewPerso
   };
 }
 
+function offboardingHighRejectionReportBody(user: OffboardingReviewPerson) {
+  return offboardingFeedbackFollowThroughReportBody(user);
+}
+
+function offboardingInvestigateReportBody(
+  user: OffboardingReviewPerson,
+  roster: OffboardingReviewDashboardVariant,
+) {
+  return {
+    userId: user.userId,
+    email: user.csvEmail,
+    displayName: user.matchedDisplayName ?? user.csvName ?? user.userId,
+    roster,
+    notes: user.notes,
+    source: user.source,
+    conclusion: user.conclusion,
+    ...(user.relevantTaskIds.length > 0
+      ? { relevantTaskIds: user.relevantTaskIds }
+      : {}),
+  };
+}
+
 function offboardingUsersServerSyncKey(users: OffboardingReviewPerson[]): string {
   return users
     .map((user) =>
@@ -115,6 +159,8 @@ function offboardingUsersServerSyncKey(users: OffboardingReviewPerson[]): string
         user.providedFeedback?.fetchedAtIso ?? "",
         user.feedbackFollowThrough.status,
         user.feedbackFollowThrough.checkedAtIso ?? "",
+        user.highRejectionReport.status,
+        user.highRejectionReport.checkedAtIso ?? "",
         user.results.authenticity.status,
         user.results.pangramWriterAuthenticity?.status ?? "",
       ].join(":"),
@@ -337,12 +383,19 @@ export function OffboardingReviewDashboard({
   const [slackSearchUserIds, setSlackSearchUserIds] = useState<Record<string, boolean>>({});
   const [slackArchiveReady, setSlackArchiveReady] = useState(initialSlackArchiveStatus.exists);
   const [slackFetchError, setSlackFetchError] = useState<string | null>(null);
+  const [slackFlagConfirmInfo, setSlackFlagConfirmInfo] = useState<string | null>(null);
   const [bulkSlackSearchPending, setBulkSlackSearchPending] = useState(false);
+  const [slackFlagReportPending, setSlackFlagReportPending] = useState(false);
+  const [slackNoReactionCsvPending, setSlackNoReactionCsvPending] = useState(false);
+  const [fleetProfileResolvePending, setFleetProfileResolvePending] = useState(false);
+  const [fleetProfileResolveError, setFleetProfileResolveError] = useState<string | null>(null);
+  const [fleetProfileResolveInfo, setFleetProfileResolveInfo] = useState<string | null>(null);
   const [bulkAuthenticityPending, setBulkAuthenticityPending] = useState(false);
   const [bulkAuthenticityProgress, setBulkAuthenticityProgress] = useState<{
     current: number;
     total: number;
     userName?: string;
+    userId?: string;
   } | null>(null);
   const [bulkAuthenticityError, setBulkAuthenticityError] = useState<string | null>(null);
   const [templatingUserIds, setTemplatingUserIds] = useState<Record<string, boolean>>({});
@@ -357,6 +410,12 @@ export function OffboardingReviewDashboard({
   >({});
   const [feedbackFollowThroughPdfLoadingUserIds, setFeedbackFollowThroughPdfLoadingUserIds] =
     useState<Record<string, boolean>>({});
+  const [runningHighRejectionUserIds, setRunningHighRejectionUserIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [highRejectionPdfLoadingUserIds, setHighRejectionPdfLoadingUserIds] = useState<
+    Record<string, boolean>
+  >({});
   const [pdfLoadingUserIds, setPdfLoadingUserIds] = useState<Record<string, boolean>>({});
   const [conflictsPdfLoadingUserIds, setConflictsPdfLoadingUserIds] = useState<
     Record<string, boolean>
@@ -374,16 +433,22 @@ export function OffboardingReviewDashboard({
   >({});
   const [generateAllReportsLoadingUserIds, setGenerateAllReportsLoadingUserIds] =
     useState<Record<string, boolean>>({});
+  const [investigateRunByUserId, setInvestigateRunByUserId] = useState<
+    Record<string, OffboardingInvestigateRun>
+  >({});
   const [runningFeedbackFollowThroughUserIds, setRunningFeedbackFollowThroughUserIds] =
     useState<Record<string, boolean>>({});
   const [filterIgnoresFeedbackOnly, setFilterIgnoresFeedbackOnly] = useState(false);
+  const [filterHighRejectionOnly, setFilterHighRejectionOnly] = useState(false);
   const [errorByUserId, setErrorByUserId] = useState<Record<string, string>>({});
+  const [removingUserIds, setRemovingUserIds] = useState<Record<string, boolean>>({});
   const [notesEditUser, setNotesEditUser] = useState<OffboardingReviewPerson | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pangramPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const feedbackFollowThroughPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+  const highRejectionPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const usersRef = useRef(users);
   usersRef.current = users;
   const runningAuthenticityUserIdsRef = useRef(runningAuthenticityUserIds);
@@ -397,8 +462,11 @@ export function OffboardingReviewDashboard({
     runningFeedbackFollowThroughUserIds,
   );
   runningFeedbackFollowThroughUserIdsRef.current = runningFeedbackFollowThroughUserIds;
+  const runningHighRejectionUserIdsRef = useRef(runningHighRejectionUserIds);
+  runningHighRejectionUserIdsRef.current = runningHighRejectionUserIds;
   const authenticityIdlePollCountsRef = useRef<Record<string, number>>({});
   const pangramIdlePollCountsRef = useRef<Record<string, number>>({});
+  const investigateFollowStartedRef = useRef<Set<string>>(new Set());
 
   const statusFilterOptions = useMemo(
     () => offboardingReviewStatusesForDashboardMode(dashboardMode),
@@ -423,6 +491,12 @@ export function OffboardingReviewDashboard({
     [enrichedUsers],
   );
 
+  const highRejectionFlaggedCount = useMemo(
+    () =>
+      enrichedUsers.filter((user) => personFlaggedForHighTaskRejectionRate(user)).length,
+    [enrichedUsers],
+  );
+
   const visibleUsers = useMemo((): EnrichedOffboardingReviewUser[] => {
     const byStatus = filterOffboardingReviewUsersByDashboardStatus(
       enrichedUsers,
@@ -431,22 +505,39 @@ export function OffboardingReviewDashboard({
     const byIgnoresFeedback = filterIgnoresFeedbackOnly
       ? byStatus.filter((user) => personFlaggedForIgnoringFeedback(user))
       : byStatus;
+    const byHighRejection = filterHighRejectionOnly
+      ? byIgnoresFeedback.filter((user) => personFlaggedForHighTaskRejectionRate(user))
+      : byIgnoresFeedback;
     const filtered = filterOffboardingReviewUsers(
-      byIgnoresFeedback,
+      byHighRejection,
       searchQuery,
     ) as EnrichedOffboardingReviewUser[];
     return sortOffboardingReviewUsersForDashboard(filtered, sortMode);
-  }, [enrichedUsers, filterIgnoresFeedbackOnly, searchQuery, sortMode, statusFilter]);
+  }, [
+    enrichedUsers,
+    filterHighRejectionOnly,
+    filterIgnoresFeedbackOnly,
+    searchQuery,
+    sortMode,
+    statusFilter,
+  ]);
 
   const existingUserIds = allExistingUserIds;
 
   const usersNeedingAuthenticityReport = useMemo(
     () =>
-      users.filter(
-        (user) =>
-          user.userId &&
-          offboardingPrimaryAuthenticitySnapshot(user.results).status === "not_run",
-      ),
+      users.filter((user) => {
+        if (!user.userId) return false;
+        if (isTaskWriters) {
+          return user.results.pangramWriterAuthenticity.status === "not_run";
+        }
+        return offboardingPrimaryAuthenticitySnapshot(user.results).status === "not_run";
+      }),
+    [users, isTaskWriters],
+  );
+
+  const usersNeedingFleetProfileResolution = useMemo(
+    () => users.filter((user) => offboardingUserNeedsFleetProfileResolution(user)),
     [users],
   );
 
@@ -497,6 +588,50 @@ export function OffboardingReviewDashboard({
     );
   }
 
+  async function removeUserFromDashboard(user: OffboardingReviewPerson): Promise<void> {
+    const label = offboardingReviewPersonLabel(user);
+    if (
+      !window.confirm(
+        `Remove ${label} from the task writers offboarding dashboard? Their dashboard entry will be deleted.`,
+      )
+    ) {
+      return;
+    }
+
+    setRemovingUserIds((prev) => ({ ...prev, [user.id]: true }));
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    try {
+      const res = await fetch("/api/special-projects/offboarding-review/users/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roster: dashboardVariant,
+          userId: user.userId,
+          email: user.csvEmail,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+      setUsers((prev) => prev.filter((row) => row.id !== user.id));
+    } catch (error) {
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error
+            ? error.message
+            : "Failed to remove user from dashboard.",
+      }));
+    } finally {
+      setRemovingUserIds((prev) => {
+        const next = { ...prev };
+        delete next[user.id];
+        return next;
+      });
+    }
+  }
+
   function handleFeedbackFetched(
     user: OffboardingReviewPerson,
     snapshot: OffboardingReviewProvidedFeedbackSnapshot,
@@ -516,6 +651,9 @@ export function OffboardingReviewDashboard({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          rowId: user.id,
+          workflowStatus: user.workflowStatus,
+          roster: dashboardVariant,
           userId: user.userId,
           email: user.csvEmail,
           matchedDisplayName: user.matchedDisplayName,
@@ -525,6 +663,11 @@ export function OffboardingReviewDashboard({
       });
       const json = (await parseOffboardingFetchJson(res)) as {
         snapshot?: OffboardingReviewSlackThreadSnapshot;
+        statusUpdate?: {
+          status: OffboardingReviewWorkflowStatus;
+          monitoringStartedAtIso: string | null;
+          recheckAtIso: string | null;
+        } | null;
         error?: string;
       };
       if (!res.ok || !json.snapshot) {
@@ -535,6 +678,14 @@ export function OffboardingReviewDashboard({
           row.id === user.id
             ? {
                 ...row,
+                ...(json.statusUpdate
+                  ? {
+                      workflowStatus: json.statusUpdate.status,
+                      monitoringStartedAtIso:
+                        json.statusUpdate.monitoringStartedAtIso,
+                      recheckAtIso: json.statusUpdate.recheckAtIso,
+                    }
+                  : {}),
                 results: { ...row.results, slackThread: json.snapshot! },
               }
             : row,
@@ -551,16 +702,221 @@ export function OffboardingReviewDashboard({
     }
   }
 
-  async function searchAllSlackThreads(): Promise<void> {
+  async function runSlackFlagReport(refreshArchive = true): Promise<void> {
+    setSlackFlagReportPending(true);
+    setSlackFetchError(null);
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/slack-flag-report",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            refreshArchive,
+            roster: dashboardVariant,
+            users: users.map((row) => ({
+              id: row.id,
+              userId: row.userId,
+              matchedDisplayName: row.matchedDisplayName,
+              csvName: row.csvName,
+              csvEmail: row.csvEmail,
+              workflowStatus: row.workflowStatus,
+            })),
+          }),
+        },
+      );
+      const json = (await parseOffboardingFetchJson(res)) as {
+        report?: OffboardingSlackFlagReport;
+        snapshotsByDashboardRowId?: Record<string, OffboardingReviewSlackThreadSnapshot>;
+        statusUpdatesByDashboardRowId?: Record<
+          string,
+          {
+            status: OffboardingReviewWorkflowStatus;
+            monitoringStartedAtIso: string | null;
+            recheckAtIso: string | null;
+          }
+        >;
+        error?: string;
+      };
+      if (!res.ok || !json.report) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+      downloadOffboardingSlackFlagReportPdf(json.report);
+      if (json.snapshotsByDashboardRowId || json.statusUpdatesByDashboardRowId) {
+        setUsers((prev) =>
+          prev.map((row) => {
+            const snapshot = json.snapshotsByDashboardRowId?.[row.id];
+            const statusUpdate = json.statusUpdatesByDashboardRowId?.[row.id];
+            if (!snapshot && !statusUpdate) return row;
+            return {
+              ...row,
+              ...(statusUpdate
+                ? {
+                    workflowStatus: statusUpdate.status,
+                    monitoringStartedAtIso: statusUpdate.monitoringStartedAtIso,
+                    recheckAtIso: statusUpdate.recheckAtIso,
+                  }
+                : {}),
+              ...(snapshot
+                ? { results: { ...row.results, slackThread: snapshot } }
+                : {}),
+            };
+          }),
+        );
+      }
+      if (refreshArchive) {
+        const statusRes = await fetch(
+          "/api/special-projects/offboarding-review/slack-archive",
+          { cache: "no-store" },
+        );
+        if (statusRes.ok) {
+          const status = (await statusRes.json()) as OffboardingReviewSlackArchiveStatus;
+          setSlackArchiveReady(status.exists);
+        }
+      }
+    } catch (error) {
+      setSlackFetchError(
+        error instanceof Error
+          ? error.message
+          : "Failed to run Slack flag report.",
+      );
+    } finally {
+      setSlackFlagReportPending(false);
+    }
+  }
+
+  async function exportSlackNoReactionCsv(refreshArchive = false): Promise<void> {
+    setSlackNoReactionCsvPending(true);
+    setSlackFetchError(null);
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/slack-no-reaction-csv",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            refreshArchive,
+            format: "csv",
+            users: users.map((row) => ({
+              id: row.id,
+              userId: row.userId,
+              matchedDisplayName: row.matchedDisplayName,
+              csvName: row.csvName,
+              csvEmail: row.csvEmail,
+              workflowStatus: row.workflowStatus,
+            })),
+          }),
+        },
+      );
+      if (!res.ok) {
+        const json = (await parseOffboardingFetchJson(res)) as { error?: string };
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+      const csv = await res.text();
+      const generatedAtIso =
+        res.headers.get("X-Report-Generated-At") ?? new Date().toISOString();
+      downloadOffboardingSlackNoReactionCsv(csv, generatedAtIso);
+      if (refreshArchive) {
+        const statusRes = await fetch(
+          "/api/special-projects/offboarding-review/slack-archive",
+          { cache: "no-store" },
+        );
+        if (statusRes.ok) {
+          const status = (await statusRes.json()) as OffboardingReviewSlackArchiveStatus;
+          setSlackArchiveReady(status.exists);
+        }
+      }
+    } catch (error) {
+      setSlackFetchError(
+        error instanceof Error
+          ? error.message
+          : "Failed to export no-reaction Slack threads CSV.",
+      );
+    } finally {
+      setSlackNoReactionCsvPending(false);
+    }
+  }
+
+  async function resolveFleetProfilesForDashboard(): Promise<void> {
+    if (usersNeedingFleetProfileResolution.length === 0) return;
+    setFleetProfileResolvePending(true);
+    setFleetProfileResolveError(null);
+    setFleetProfileResolveInfo(null);
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/resolve-fleet-profiles",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roster: dashboardVariant }),
+        },
+      );
+      const json = (await parseOffboardingFetchJson(res)) as {
+        resolved?: Array<{ userId: string; displayName: string; email: string | null }>;
+        unresolvedUserIds?: string[];
+        users?: OffboardingReviewPerson[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+
+      if (json.users?.length) {
+        const refreshedByRowId = new Map(
+          json.users
+            .filter((row) => userBelongsOnOffboardingDashboard(row, dashboardMode))
+            .map((row) => [row.id, row] as const),
+        );
+        setUsers((prev) =>
+          prev.map((row) => refreshedByRowId.get(row.id) ?? row),
+        );
+      }
+
+      const resolvedCount = json.resolved?.length ?? 0;
+      const unresolvedCount = json.unresolvedUserIds?.length ?? 0;
+      if (resolvedCount > 0) {
+        setFleetProfileResolveInfo(
+          unresolvedCount > 0
+            ? `Updated ${resolvedCount} profile(s) from Fleet; ${unresolvedCount} id(s) were not found.`
+            : `Updated ${resolvedCount} profile(s) from Fleet.`,
+        );
+      } else if (unresolvedCount > 0) {
+        setFleetProfileResolveError(
+          `No Fleet profiles found for ${unresolvedCount} user id(s). Check that your session is fresh.`,
+        );
+      } else {
+        setFleetProfileResolveInfo("No rows needed Fleet profile updates.");
+      }
+    } catch (error) {
+      setFleetProfileResolveError(
+        error instanceof Error
+          ? error.message
+          : "Failed to resolve Fleet profiles.",
+      );
+    } finally {
+      setFleetProfileResolvePending(false);
+    }
+  }
+
+  async function searchAllSlackThreads(options?: {
+    confirmPendingFlags?: boolean;
+  }): Promise<void> {
     setBulkSlackSearchPending(true);
     setSlackFetchError(null);
+    if (options?.confirmPendingFlags) {
+      setSlackFlagConfirmInfo(null);
+    }
     try {
       const res = await fetch("/api/special-projects/offboarding-review/slack-thread", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "all",
+          roster: dashboardVariant,
+          confirmPendingFlags: options?.confirmPendingFlags === true,
           users: users.map((user) => ({
+            rowId: user.id,
+            workflowStatus: user.workflowStatus,
             userId: user.userId,
             email: user.csvEmail,
             matchedDisplayName: user.matchedDisplayName,
@@ -572,18 +928,43 @@ export function OffboardingReviewDashboard({
       const json = (await parseOffboardingFetchJson(res)) as {
         error?: string;
         snapshots?: Record<string, OffboardingReviewSlackThreadSnapshot>;
+        statusUpdatesByRowId?: Record<
+          string,
+          {
+            status: OffboardingReviewWorkflowStatus;
+            monitoringStartedAtIso: string | null;
+            recheckAtIso: string | null;
+          }
+        >;
+        flagConfirmResult?: {
+          confirmedCount: number;
+          skippedNoPendingCount: number;
+          failed: Array<{ flagId: string; error: string }>;
+          refreshedSnapshot: boolean;
+          error: string | null;
+        } | null;
       };
       if (!res.ok) {
         throw new Error(json.error ?? `Request failed (${res.status})`);
       }
-      if (json.snapshots) {
+      if (json.snapshots || json.statusUpdatesByRowId) {
         setUsers((prev) =>
           prev.map((row) => {
-            const snapshot = json.snapshots![slackThreadSnapshotKey(row)];
-            if (!snapshot) return row;
+            const snapshot = json.snapshots?.[slackThreadSnapshotKey(row)];
+            const statusUpdate = json.statusUpdatesByRowId?.[row.id];
+            if (!snapshot && !statusUpdate) return row;
             return {
               ...row,
-              results: { ...row.results, slackThread: snapshot },
+              ...(statusUpdate
+                ? {
+                    workflowStatus: statusUpdate.status,
+                    monitoringStartedAtIso: statusUpdate.monitoringStartedAtIso,
+                    recheckAtIso: statusUpdate.recheckAtIso,
+                  }
+                : {}),
+              ...(snapshot
+                ? { results: { ...row.results, slackThread: snapshot } }
+                : {}),
             };
           }),
         );
@@ -598,6 +979,18 @@ export function OffboardingReviewDashboard({
             }
           }),
         );
+      }
+      if (options?.confirmPendingFlags && json.flagConfirmResult) {
+        const result = json.flagConfirmResult;
+        if (result.error) {
+          setSlackFetchError(result.error);
+        } else if (result.confirmedCount > 0) {
+          const failedSuffix =
+            result.failed.length > 0 ? ` (${result.failed.length} failed)` : "";
+          setSlackFlagConfirmInfo(
+            `Confirmed ${result.confirmedCount} pending senior review flag${result.confirmedCount === 1 ? "" : "s"} for users with offboarding threads${failedSuffix}.`,
+          );
+        }
       }
     } catch (error) {
       setSlackFetchError(
@@ -972,6 +1365,73 @@ export function OffboardingReviewDashboard({
     };
   }, [runningFeedbackFollowThroughUserIds, syncFeedbackFollowThroughJobStatus]);
 
+  const syncHighRejectionJobStatus = useCallback(async () => {
+    const running = runningHighRejectionUserIdsRef.current;
+    const activeUsers = usersRef.current.filter((u) => running[u.id] && u.userId);
+    if (activeUsers.length === 0) return;
+    await Promise.all(
+      activeUsers.map(async (user) => {
+        const params = new URLSearchParams({ userId: user.userId! });
+        if (user.csvEmail) params.set("email", user.csvEmail);
+        const res = await fetch(
+          `/api/special-projects/offboarding-review/high-rejection-report?${params.toString()}`,
+          { method: "GET", cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const data = (await parseOffboardingFetchJson(res)) as {
+          job: { status?: string; error?: string } | null;
+          snapshot?: OffboardingReviewHighRejectionSnapshot;
+        };
+        const status = data.job?.status;
+        if (status !== "running") {
+          setRunningHighRejectionUserIds((prev) => {
+            if (!prev[user.id]) return prev;
+            const next = { ...prev };
+            delete next[user.id];
+            return next;
+          });
+          if (status === "failed" && data.job?.error) {
+            setErrorByUserId((prev) => ({ ...prev, [user.id]: data.job!.error! }));
+          }
+          if (data.snapshot) {
+            setUsers((prev) =>
+              prev.map((row) =>
+                row.id === user.id
+                  ? { ...row, highRejectionReport: data.snapshot! }
+                  : row,
+              ),
+            );
+          }
+        }
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    const hasRunning = Object.keys(runningHighRejectionUserIds).length > 0;
+    if (!hasRunning) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      await syncHighRejectionJobStatus();
+      if (
+        cancelled ||
+        Object.keys(runningHighRejectionUserIdsRef.current).length === 0
+      ) {
+        return;
+      }
+      highRejectionPollTimerRef.current = setTimeout(tick, 1800);
+    };
+    highRejectionPollTimerRef.current = setTimeout(tick, 1800);
+    return () => {
+      cancelled = true;
+      if (highRejectionPollTimerRef.current) {
+        clearTimeout(highRejectionPollTimerRef.current);
+      }
+      highRejectionPollTimerRef.current = null;
+    };
+  }, [runningHighRejectionUserIds, syncHighRejectionJobStatus]);
+
   async function openAuthenticityPdf(user: OffboardingReviewPerson): Promise<void> {
     if (!user.userId) return;
     if (offboardingPrimaryAuthenticitySnapshot(user.results).status !== "completed") return;
@@ -1319,6 +1779,136 @@ export function OffboardingReviewDashboard({
     }
   }
 
+  async function waitForHighRejectionJobComplete(
+    user: OffboardingReviewPerson,
+    pollMs = 2000,
+  ): Promise<{
+    status: string;
+    error?: string;
+    snapshot?: OffboardingReviewHighRejectionSnapshot;
+  }> {
+    while (true) {
+      const params = new URLSearchParams({ userId: user.userId! });
+      if (user.csvEmail) params.set("email", user.csvEmail);
+      const res = await fetch(
+        `/api/special-projects/offboarding-review/high-rejection-report?${params.toString()}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+        continue;
+      }
+      const data = (await parseOffboardingFetchJson(res)) as {
+        job: { status?: string; error?: string | null } | null;
+        snapshot?: OffboardingReviewHighRejectionSnapshot;
+      };
+      const status = data.job?.status;
+      if (!status || status === "idle") {
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+        continue;
+      }
+      if (status !== "running") {
+        return {
+          status,
+          error: data.job?.error ?? undefined,
+          snapshot: data.snapshot,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
+  async function startHighRejectionReport(user: OffboardingReviewPerson): Promise<void> {
+    if (!user.userId) return;
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    setRunningHighRejectionUserIds((prev) => ({ ...prev, [user.id]: true }));
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/high-rejection-report",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(offboardingHighRejectionReportBody(user)),
+        },
+      );
+      const json = (await parseOffboardingFetchJson(res)) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+    } catch (error) {
+      setRunningHighRejectionUserIds((prev) => {
+        const next = { ...prev };
+        delete next[user.id];
+        return next;
+      });
+      setUsers((prev) =>
+        prev.map((row) =>
+          row.id === user.id
+            ? {
+                ...row,
+                highRejectionReport: {
+                  ...row.highRejectionReport,
+                  status: "failed",
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Failed to start high rejection report",
+                },
+              }
+            : row,
+        ),
+      );
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error
+            ? error.message
+            : "Failed to start high rejection report",
+      }));
+    }
+  }
+
+  async function openHighRejectionPdf(user: OffboardingReviewPerson): Promise<void> {
+    if (!user.userId) return;
+    if (user.highRejectionReport.status !== "completed") return;
+    setHighRejectionPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
+    setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
+    try {
+      const res = await fetch(
+        "/api/special-projects/offboarding-review/high-rejection-pdf",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: user.userId,
+            email: user.csvEmail,
+            displayName: user.matchedDisplayName ?? user.csvName,
+            notes: user.notes,
+            source: user.source,
+            conclusion: user.conclusion,
+          }),
+          cache: "no-store",
+        },
+      );
+      const data = (await parseOffboardingFetchJson(res)) as {
+        report?: OffboardingHighRejectionPdfInput;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        throw new Error(data.error ?? `Request failed (${res.status})`);
+      }
+      downloadOffboardingHighRejectionPdf(data.report);
+    } catch (error) {
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error ? error.message : "Failed to open high rejection PDF",
+      }));
+    } finally {
+      setHighRejectionPdfLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
+    }
+  }
+
   async function exportAllReportsCombined(user: OffboardingReviewPerson): Promise<void> {
     if (!user.userId) return;
     setCombinedReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
@@ -1335,6 +1925,9 @@ export function OffboardingReviewDashboard({
             email: user.csvEmail ?? null,
             displayName: user.matchedDisplayName ?? user.csvName ?? null,
             flagReason: flagContext.reason,
+            flaggedBy: flagContext.flaggedBy,
+            reviewerNotes: flagContext.reviewerNotes,
+            seniorFlagDetails: flagContext.seniorFlagDetails,
             flaggedTaskIds: flagContext.flaggedTaskIds,
             relevantTaskIds: user.relevantTaskIds,
           }),
@@ -1497,6 +2090,7 @@ export function OffboardingReviewDashboard({
         current: index + 1,
         total: queue.length,
         userName: label,
+        userId: user.id,
       });
 
       const outcome = await generateAllReports(user);
@@ -1582,75 +2176,132 @@ export function OffboardingReviewDashboard({
     }
   }
 
-  async function generateAllReports(
+  async function refreshUserAfterInvestigate(
     user: OffboardingReviewPerson,
-  ): Promise<{ ok: boolean }> {
-    if (!user.userId) return { ok: false };
+  ): Promise<void> {
+    const snapshot = await refreshUserResults(user);
+    const params = new URLSearchParams({ userId: user.userId! });
+    if (user.csvEmail) params.set("email", user.csvEmail);
+
+    const [fftRes, hrRes] = await Promise.all([
+      fetch(
+        `/api/special-projects/offboarding-review/feedback-follow-through-report?${params.toString()}`,
+        { cache: "no-store" },
+      ),
+      fetch(
+        `/api/special-projects/offboarding-review/high-rejection-report?${params.toString()}`,
+        { cache: "no-store" },
+      ),
+    ]);
+
+    const fftData = fftRes.ok
+      ? ((await parseOffboardingFetchJson(fftRes)) as {
+          snapshot?: OffboardingReviewFeedbackFollowThroughSnapshot;
+        })
+      : null;
+    const hrData = hrRes.ok
+      ? ((await parseOffboardingFetchJson(hrRes)) as {
+          snapshot?: OffboardingReviewHighRejectionSnapshot;
+        })
+      : null;
+
+    setUsers((prev) =>
+      prev.map((row) =>
+        row.id === user.id
+          ? {
+              ...row,
+              ...(snapshot ? { results: snapshot } : {}),
+              ...(fftData?.snapshot ? { feedbackFollowThrough: fftData.snapshot } : {}),
+              ...(hrData?.snapshot ? { highRejectionReport: hrData.snapshot } : {}),
+            }
+          : row,
+      ),
+    );
+  }
+
+  async function waitForInvestigateRunComplete(
+    runId: string,
+    onProgress?: (run: OffboardingInvestigateRun) => void,
+    pollMs = 2000,
+    maxAttempts = 300,
+  ): Promise<{ status: string; error?: string }> {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const res = await fetch(
+        `/api/special-projects/offboarding-review/investigate?runId=${encodeURIComponent(runId)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+        continue;
+      }
+      const data = (await parseOffboardingFetchJson(res)) as {
+        run?: OffboardingInvestigateRun;
+      };
+      if (data.run) onProgress?.(data.run);
+      const status = data.run?.status;
+      if (status === "succeeded" || status === "failed") {
+        return { status, error: data.run?.error ?? undefined };
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+    return {
+      status: "failed",
+      error: "Timed out waiting for investigate run.",
+    };
+  }
+
+  function beginInvestigateRunUi(user: OffboardingReviewPerson): void {
     setGenerateAllReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: true }));
     setErrorByUserId((prev) => ({ ...prev, [user.id]: "" }));
     setRunningUserIds((prev) => ({ ...prev, [user.id]: true }));
-    try {
-      const res = await fetch(
-        "/api/special-projects/offboarding-review/authenticity-report",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(offboardingAuthenticityReportBody(user)),
-        },
-      );
-      const json = (await parseOffboardingFetchJson(res)) as { error?: string };
-      if (!res.ok) {
-        throw new Error(json.error ?? `Request failed (${res.status})`);
-      }
+    if (personFlaggedForIgnoringFeedback(user)) {
+      setRunningFeedbackFollowThroughUserIds((prev) => ({ ...prev, [user.id]: true }));
+    }
+    if (isTaskWriters || personFlaggedForHighTaskRejectionRate(user)) {
+      setRunningHighRejectionUserIds((prev) => ({ ...prev, [user.id]: true }));
+    }
+  }
 
-      const outcome = await waitForAuthenticityJobComplete(user);
+  function endInvestigateRunUi(user: OffboardingReviewPerson): void {
+    setGenerateAllReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
+    setInvestigateRunByUserId((prev) => {
+      const next = { ...prev };
+      delete next[user.id];
+      return next;
+    });
+    setRunningFeedbackFollowThroughUserIds((prev) => {
+      const next = { ...prev };
+      delete next[user.id];
+      return next;
+    });
+    setRunningHighRejectionUserIds((prev) => {
+      const next = { ...prev };
+      delete next[user.id];
+      return next;
+    });
+    setRunningUserIds((prev) => ({ ...prev, [user.id]: false }));
+    investigateFollowStartedRef.current.delete(user.id);
+  }
+
+  async function followInvestigateRun(
+    user: OffboardingReviewPerson,
+    runId: string,
+    initialRun?: OffboardingInvestigateRun,
+  ): Promise<{ ok: boolean }> {
+    if (!user.userId) return { ok: false };
+    if (investigateFollowStartedRef.current.has(user.id)) return { ok: false };
+    investigateFollowStartedRef.current.add(user.id);
+    beginInvestigateRunUi(user);
+    if (initialRun) {
+      setInvestigateRunByUserId((prev) => ({ ...prev, [user.id]: initialRun }));
+    }
+    try {
+      const outcome = await waitForInvestigateRunComplete(runId, (run) => {
+        setInvestigateRunByUserId((prev) => ({ ...prev, [user.id]: run }));
+      });
+      await refreshUserAfterInvestigate(user);
       if (outcome.status === "failed" && outcome.error) {
         throw new Error(outcome.error);
-      }
-      const snapshotAfterAuthenticity = await refreshUserResults(user);
-      if (snapshotAfterAuthenticity) {
-        setUsers((prev) =>
-          prev.map((row) =>
-            row.id === user.id ? { ...row, results: snapshotAfterAuthenticity } : row,
-          ),
-        );
-      }
-
-      await runChecks(user);
-      await runTemplatingCheck(user);
-
-      if (personFlaggedForIgnoringFeedback(user)) {
-        setRunningFeedbackFollowThroughUserIds((prev) => ({ ...prev, [user.id]: true }));
-        const fftRes = await fetch(
-          "/api/special-projects/offboarding-review/feedback-follow-through-report",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(offboardingFeedbackFollowThroughReportBody(user)),
-          },
-        );
-        const fftJson = (await parseOffboardingFetchJson(fftRes)) as { error?: string };
-        if (!fftRes.ok) {
-          throw new Error(fftJson.error ?? `Request failed (${fftRes.status})`);
-        }
-        const fftOutcome = await waitForFeedbackFollowThroughJobComplete(user);
-        if (fftOutcome.status === "failed" && fftOutcome.error) {
-          throw new Error(fftOutcome.error);
-        }
-        if (fftOutcome.snapshot) {
-          setUsers((prev) =>
-            prev.map((row) =>
-              row.id === user.id
-                ? { ...row, feedbackFollowThrough: fftOutcome.snapshot! }
-                : row,
-            ),
-          );
-        }
-        setRunningFeedbackFollowThroughUserIds((prev) => {
-          const next = { ...prev };
-          delete next[user.id];
-          return next;
-        });
       }
       return { ok: true };
     } catch (error) {
@@ -1661,26 +2312,98 @@ export function OffboardingReviewDashboard({
       }));
       return { ok: false };
     } finally {
-      setGenerateAllReportsLoadingUserIds((prev) => ({ ...prev, [user.id]: false }));
-      setRunningFeedbackFollowThroughUserIds((prev) => {
-        const next = { ...prev };
-        delete next[user.id];
-        return next;
-      });
-      setRunningUserIds((prev) => ({ ...prev, [user.id]: false }));
+      endInvestigateRunUi(user);
     }
   }
+
+  async function generateAllReports(
+    user: OffboardingReviewPerson,
+  ): Promise<{ ok: boolean }> {
+    if (!user.userId) return { ok: false };
+    try {
+      const res = await fetch("/api/special-projects/offboarding-review/investigate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(offboardingInvestigateReportBody(user, dashboardVariant)),
+      });
+      const json = (await parseOffboardingFetchJson(res)) as {
+        error?: string;
+        run?: OffboardingInvestigateRun;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Request failed (${res.status})`);
+      }
+      const runId = json.run?.runId;
+      if (!runId || !json.run) {
+        throw new Error("Investigate run did not return a run id.");
+      }
+      return followInvestigateRun(user, runId, json.run);
+    } catch (error) {
+      setErrorByUserId((prev) => ({
+        ...prev,
+        [user.id]:
+          error instanceof Error ? error.message : "Failed to generate all reports",
+      }));
+      return { ok: false };
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        await fetch("/api/special-projects/offboarding-review/investigate/resume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+      } catch {
+        /* resume is best-effort on dashboard load */
+      }
+      if (cancelled) return;
+
+      for (const user of usersRef.current) {
+        if (!user.userId || investigateFollowStartedRef.current.has(user.id)) continue;
+
+        const params = new URLSearchParams({ userId: user.userId });
+        if (user.csvEmail) params.set("email", user.csvEmail);
+        try {
+          const res = await fetch(
+            `/api/special-projects/offboarding-review/investigate?${params.toString()}`,
+            { cache: "no-store" },
+          );
+          if (!res.ok || cancelled) continue;
+          const data = (await parseOffboardingFetchJson(res)) as {
+            run?: OffboardingInvestigateRun;
+          };
+          if (data.run?.status !== "running" || !data.run.runId) continue;
+          void followInvestigateRun(user, data.run.runId, data.run);
+        } catch {
+          continue;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const trimmedSearch = searchQuery.trim();
   const isSearchFiltered = trimmedSearch.length > 0;
   const isStatusFiltered = statusFilter !== "all";
   const isFiltered =
-    isSearchFiltered || isStatusFiltered || filterIgnoresFeedbackOnly;
+    isSearchFiltered ||
+    isStatusFiltered ||
+    filterIgnoresFeedbackOnly ||
+    filterHighRejectionOnly;
 
   function clearFilters(): void {
     setSearchQuery("");
     setStatusFilter("all");
     setFilterIgnoresFeedbackOnly(false);
+    setFilterHighRejectionOnly(false);
   }
 
   const tableHeaderClass =
@@ -1712,7 +2435,9 @@ export function OffboardingReviewDashboard({
           }}
           onFetchError={(message) => setSlackFetchError(message || null)}
           onFetchComplete={() => {
-            if (users.length > 0) void searchAllSlackThreads();
+            if (users.length > 0) {
+              void searchAllSlackThreads({ confirmPendingFlags: true });
+            }
           }}
         />
       ) : null}
@@ -1721,9 +2446,24 @@ export function OffboardingReviewDashboard({
           {slackFetchError}
         </p>
       ) : null}
+      {isTaskWriters && slackFlagConfirmInfo ? (
+        <p className="border-b border-zinc-800/80 px-4 py-2 text-xs text-emerald-300/90">
+          {slackFlagConfirmInfo}
+        </p>
+      ) : null}
       {isTaskWriters && bulkAuthenticityError ? (
         <p className="border-b border-zinc-800/80 px-4 py-2 text-xs text-rose-300/90">
           {bulkAuthenticityError}
+        </p>
+      ) : null}
+      {fleetProfileResolveError ? (
+        <p className="border-b border-zinc-800/80 px-4 py-2 text-xs text-rose-300/90">
+          {fleetProfileResolveError}
+        </p>
+      ) : null}
+      {fleetProfileResolveInfo ? (
+        <p className="border-b border-zinc-800/80 px-4 py-2 text-xs text-emerald-300/90">
+          {fleetProfileResolveInfo}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3 border-b border-zinc-800/80 px-4 py-2">
@@ -1783,11 +2523,89 @@ export function OffboardingReviewDashboard({
             Boot users ({dashboardCounts.boot})
           </Link>
         ) : null}
+        <button
+          type="button"
+          disabled={
+            fleetProfileResolvePending ||
+            usersNeedingFleetProfileResolution.length === 0
+          }
+          onClick={() => void resolveFleetProfilesForDashboard()}
+          className="rounded-lg border border-sky-800/70 bg-sky-950/35 px-2.5 py-1.5 text-xs font-medium text-sky-100/95 transition hover:bg-sky-950/55 disabled:cursor-not-allowed disabled:opacity-50"
+          title="Look up names and emails from Fleet Supabase profiles (same API as the team dashboard search)"
+        >
+          {fleetProfileResolvePending
+            ? "Resolving Fleet profiles…"
+            : `Resolve names from Fleet (${usersNeedingFleetProfileResolution.length})`}
+        </button>
         {isTaskWriters ? (
           <>
             <button
               type="button"
-              disabled={!slackArchiveReady || bulkSlackSearchPending || users.length === 0}
+              disabled={
+                bulkSlackSearchPending || slackFlagReportPending || slackNoReactionCsvPending
+              }
+              onClick={() => void runSlackFlagReport(true)}
+              className="rounded-lg border border-amber-800/70 bg-amber-950/40 px-2.5 py-1.5 text-xs font-medium text-amber-100/95 transition hover:bg-amber-950/55 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Build from all #offboarding-task-designers threads in Slack (dashboard roster only enriches names)"
+            >
+              {slackFlagReportPending
+                ? "Running Slack flag report…"
+                : "Run Slack flag report (PDF)"}
+            </button>
+            <button
+              type="button"
+              disabled={
+                !slackArchiveReady ||
+                bulkSlackSearchPending ||
+                slackFlagReportPending ||
+                slackNoReactionCsvPending
+              }
+              onClick={() => void runSlackFlagReport(false)}
+              className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Build PDF from the existing slackdump archive without fetching Slack again"
+            >
+              Export flag report PDF
+            </button>
+            <button
+              type="button"
+              disabled={
+                !slackArchiveReady ||
+                bulkSlackSearchPending ||
+                slackFlagReportPending ||
+                slackNoReactionCsvPending
+              }
+              onClick={() => void exportSlackNoReactionCsv(false)}
+              className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+              title="CSV of #offboarding-task-designers threads with no reaction flags yet"
+            >
+              {slackNoReactionCsvPending
+                ? "Exporting no-reaction CSV…"
+                : "Export no-reaction threads CSV"}
+            </button>
+            <button
+              type="button"
+              disabled={
+                bulkSlackSearchPending ||
+                slackFlagReportPending ||
+                slackNoReactionCsvPending
+              }
+              onClick={() => void exportSlackNoReactionCsv(true)}
+              className="rounded-lg border border-amber-800/70 bg-amber-950/40 px-2.5 py-1.5 text-xs font-medium text-amber-100/95 transition hover:bg-amber-950/55 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Refresh slackdump archive, then export threads with no reaction flags"
+            >
+              {slackNoReactionCsvPending
+                ? "Exporting no-reaction CSV…"
+                : "Run no-reaction CSV export"}
+            </button>
+            <button
+              type="button"
+              disabled={
+                !slackArchiveReady ||
+                bulkSlackSearchPending ||
+                slackFlagReportPending ||
+                slackNoReactionCsvPending ||
+                users.length === 0
+              }
               onClick={() => void searchAllSlackThreads()}
               className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -1805,11 +2623,20 @@ export function OffboardingReviewDashboard({
             >
               {bulkAuthenticityPending
                 ? bulkAuthenticityProgress
-                  ? `Generate all reports ${bulkAuthenticityProgress.current}/${bulkAuthenticityProgress.total}${
-                      bulkAuthenticityProgress.userName
-                        ? ` — ${bulkAuthenticityProgress.userName}`
-                        : ""
-                    }…`
+                  ? (() => {
+                      const stepLabel =
+                        bulkAuthenticityProgress.userId &&
+                        investigateRunByUserId[bulkAuthenticityProgress.userId]
+                          ? investigateRunSummaryLabel(
+                              investigateRunByUserId[bulkAuthenticityProgress.userId]!,
+                            )
+                          : null;
+                      return `Generate all reports ${bulkAuthenticityProgress.current}/${bulkAuthenticityProgress.total}${
+                        bulkAuthenticityProgress.userName
+                          ? ` — ${bulkAuthenticityProgress.userName}`
+                          : ""
+                      }${stepLabel ? ` · ${stepLabel}` : ""}…`;
+                    })()
                   : "Starting generate all reports…"
                 : `Generate all reports (${usersNeedingAuthenticityReport.length})`}
             </button>
@@ -1846,6 +2673,21 @@ export function OffboardingReviewDashboard({
             {filterIgnoresFeedbackOnly
               ? `Ignores QA feedback (${ignoresFeedbackFlaggedCount})`
               : `Filter: ignores QA feedback (${ignoresFeedbackFlaggedCount})`}
+          </button>
+        ) : null}
+        {isTaskWriters && highRejectionFlaggedCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => setFilterHighRejectionOnly((active) => !active)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs transition ${
+              filterHighRejectionOnly
+                ? "border-orange-800/70 bg-orange-950/30 text-orange-100"
+                : "border-zinc-700 text-zinc-300 hover:text-zinc-100"
+            }`}
+          >
+            {filterHighRejectionOnly
+              ? `High task rejection (${highRejectionFlaggedCount})`
+              : `Filter: high task rejection (${highRejectionFlaggedCount})`}
           </button>
         ) : null}
         {showStatusFilter ? (
@@ -1909,15 +2751,18 @@ export function OffboardingReviewDashboard({
             <tr className="border-b border-zinc-800/80 text-xs uppercase tracking-wide text-zinc-500 shadow-[0_1px_0_0_rgba(39,39,42,0.8)]">
               <th className={`${tableHeaderClass} text-left`}>User</th>
               <th className={`${tableHeaderClass} text-left`}>Status</th>
-              <th className={`${tableHeaderClass} text-left`}>Source notes</th>
+              <th className={`${tableHeaderClass} text-left`}>Flag reason / notes</th>
               {isTaskWriters ? (
                 <>
                   <th className={`${tableHeaderClass} text-left`}>Last task created</th>
                   <th className={`${tableHeaderClass} text-left`}>First-draft AHT</th>
-                  <th className={`${tableHeaderClass} text-left`}>Authenticity</th>
+                  <th className={`${tableHeaderClass} text-left`}>
+                    {isTaskWriters ? "Pangram" : "Authenticity"}
+                  </th>
                   <th className={`${tableHeaderClass} text-left`}>Similarity</th>
                   <th className={`${tableHeaderClass} text-left`}>Templating</th>
                   <th className={`${tableHeaderClass} text-left`}>Feedback follow-through</th>
+                  <th className={`${tableHeaderClass} text-left`}>Task rejection</th>
                   <th className={`${tableHeaderClass} text-left`}>Slack Thread</th>
                 </>
               ) : (
@@ -1936,6 +2781,7 @@ export function OffboardingReviewDashboard({
             const pangramWriterAuthenticityRunning =
               !!runningPangramWriterAuthenticityUserIds[user.id];
             const generateAllReportsLoading = !!generateAllReportsLoadingUserIds[user.id];
+            const investigateRun = investigateRunByUserId[user.id] ?? null;
             const slackSearching = !!slackSearchUserIds[user.id];
             const slack = user.results.slackThread;
             const pdfLoading = !!pdfLoadingUserIds[user.id];
@@ -1961,6 +2807,17 @@ export function OffboardingReviewDashboard({
             const feedbackFollowThroughFailed =
               feedbackFollowThroughSnapshot.status === "failed";
             const ignoresFeedbackFlagged = personFlaggedForIgnoringFeedback(user);
+            const highRejectionFlagged = personFlaggedForHighTaskRejectionRate(user);
+            const highRejectionPdfLoading = !!highRejectionPdfLoadingUserIds[user.id];
+            const highRejectionRunning = !!runningHighRejectionUserIds[user.id];
+            const highRejectionSnapshot = user.highRejectionReport;
+            const highRejectionDone = highRejectionSnapshot.status === "completed";
+            const highRejectionFailed = highRejectionSnapshot.status === "failed";
+            const canRerunHighRejection =
+              !!user.userId &&
+              (highRejectionDone || highRejectionFailed) &&
+              !highRejectionRunning &&
+              !generateAllReportsLoading;
             const canRerunFeedbackFollowThrough =
               !!user.userId &&
               (feedbackFollowThroughDone || feedbackFollowThroughFailed) &&
@@ -1987,6 +2844,7 @@ export function OffboardingReviewDashboard({
               !pangramWriterAuthenticityRunning;
             const recheckUpcoming = isOffboardingRecheckUpcoming(user.recheckAtIso);
             const actionReady24h = user.actionReady24h;
+            const flagContext = offboardingReviewFlagContextFromPerson(user);
             const rowHighlightClass = actionReady24h
               ? "bg-amber-950/30 ring-1 ring-inset ring-amber-700/50"
               : recheckUpcoming
@@ -2000,7 +2858,7 @@ export function OffboardingReviewDashboard({
                 <td className={tableCellClass}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-zinc-100">
-                      {user.matchedDisplayName ?? user.csvName ?? "Unknown"}
+                      {offboardingReviewPersonLabel(user)}
                     </span>
                     {actionReady24h ? (
                       <span
@@ -2023,6 +2881,14 @@ export function OffboardingReviewDashboard({
                         Ignores QA feedback
                       </span>
                     ) : null}
+                    {highRejectionFlagged ? (
+                      <span
+                        className="rounded-full border border-orange-800/70 bg-orange-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-orange-100"
+                        title="Flagged for high rate of rejection on tasks"
+                      >
+                        High task rejection
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-1 font-[family-name:var(--font-mono)] text-xs text-zinc-500">
                     {user.csvEmail ?? "No email"}
@@ -2043,7 +2909,63 @@ export function OffboardingReviewDashboard({
                   />
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-400`}>
-                  <p>{user.conclusion ? `Conclusion: ${user.conclusion}` : "—"}</p>
+                  {flagContext.seniorFlagDetails.length > 0 ? (
+                    <div className="space-y-3">
+                      {flagContext.seniorFlagDetails.map((detail, index) => (
+                        <div
+                          key={`${detail.reason}-${detail.flaggedBy}-${index}`}
+                          className={
+                            index > 0 ? "border-t border-zinc-800/80 pt-2" : undefined
+                          }
+                        >
+                          <p className="font-medium text-zinc-200">
+                            Flag reason: {detail.reason}
+                          </p>
+                          <p className="mt-1">Flagged by: {detail.flaggedBy}</p>
+                          {detail.reviewerNote ? (
+                            <p className="mt-1 whitespace-pre-wrap text-zinc-300">
+                              Reviewer note: {detail.reviewerNote}
+                            </p>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      {flagContext.reason ? (
+                        <p className="font-medium text-zinc-200">
+                          Flag reason: {flagContext.reason}
+                        </p>
+                      ) : null}
+                      {flagContext.flaggedBy ? (
+                        <p className={flagContext.reason ? "mt-1" : undefined}>
+                          Flagged by: {flagContext.flaggedBy}
+                        </p>
+                      ) : null}
+                      {flagContext.reviewerNotes ? (
+                        <p className="mt-1 whitespace-pre-wrap text-zinc-300">
+                          Reviewer note: {flagContext.reviewerNotes}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                  <p
+                    className={
+                      flagContext.reason ||
+                      flagContext.flaggedBy ||
+                      flagContext.reviewerNotes ||
+                      flagContext.seniorFlagDetails.length > 0
+                        ? "mt-2"
+                        : undefined
+                    }
+                  >
+                    {user.conclusion
+                      ? `Conclusion: ${user.conclusion}`
+                      : flagContext.reason ||
+                          flagContext.seniorFlagDetails.length > 0
+                        ? null
+                        : "—"}
+                  </p>
                   <p className="mt-1">{user.source ? `Source: ${user.source}` : null}</p>
                   <OffboardingReviewNotesPreview
                     notes={user.notes}
@@ -2086,87 +3008,85 @@ export function OffboardingReviewDashboard({
                   ) : null}
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-300`}>
-                  {authenticityDone && user.userId ? (
+                  {pangramWriterDone && user.userId ? (
                     <button
                       type="button"
-                      disabled={pdfLoading || authenticityRunning}
-                      onClick={() => void openAuthenticityPdf(user)}
+                      disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
+                      onClick={() => void openPangramWriterAuthenticityPdf(user)}
                       className="group text-left transition disabled:cursor-not-allowed disabled:opacity-50"
-                      title="Open authenticity PDF (30 recent QA-reviewed tasks, any lifecycle)"
+                      title="Open Pangram authenticity PDF (10 production or recent tasks)"
                     >
                       <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
-                        {pdfLoading ? "Opening PDF…" : authenticityText(user.results)}
+                        {pangramWriterPdfLoading
+                          ? "Opening PDF…"
+                          : pangramWriterAuthenticityText(user.results)}
                       </p>
                       <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
                         Click to print / save PDF
                       </p>
                     </button>
                   ) : (
-                    <p>{authenticityText(user.results)}</p>
+                    <p>{pangramWriterAuthenticityText(user.results)}</p>
                   )}
-                  {authenticityRunning ? (
+                  {pangramWriterAuthenticityRunning ? (
                     <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
-                      Authenticity report running in background…
+                      Pangram report running…
                     </p>
                   ) : null}
-                  {canRerunAuthenticity ? (
+                  {canRerunPangramWriterAuthenticity ? (
                     <button
                       type="button"
-                      disabled={pdfLoading || authenticityRunning}
-                      onClick={() => void startAuthenticityReport(user)}
+                      disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
+                      onClick={() => void startPangramWriterAuthenticityReport(user)}
                       className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Re-run authenticity report
+                      Re-run Pangram report
                     </button>
                   ) : null}
                   <p className="mt-1 text-zinc-500">
-                    Updated {dateLabel(authenticitySnapshot.checkedAtIso)}
+                    Updated {dateLabel(pangramWriterSnapshot.checkedAtIso)}
                   </p>
-                  {isTaskWriters ? (
-                    <div className="mt-3 border-t border-zinc-800/80 pt-2">
-                      <p className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
-                        Pangram (optional)
-                      </p>
-                      {pangramWriterDone && user.userId ? (
-                        <button
-                          type="button"
-                          disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
-                          onClick={() => void openPangramWriterAuthenticityPdf(user)}
-                          className="group mt-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50"
-                          title="Open Pangram authenticity PDF (10 production or recent tasks)"
-                        >
-                          <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
-                            {pangramWriterPdfLoading
-                              ? "Opening PDF…"
-                              : pangramWriterAuthenticityText(user.results)}
-                          </p>
-                          <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
-                            Click to print / save PDF
-                          </p>
-                        </button>
-                      ) : (
-                        <p className="mt-1">{pangramWriterAuthenticityText(user.results)}</p>
-                      )}
-                      {pangramWriterAuthenticityRunning ? (
-                        <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
-                          Pangram report running…
+                  <div className="mt-3 border-t border-zinc-800/80 pt-2">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+                      LLM authenticity (optional)
+                    </p>
+                    {authenticityDone && user.userId ? (
+                      <button
+                        type="button"
+                        disabled={pdfLoading || authenticityRunning}
+                        onClick={() => void openAuthenticityPdf(user)}
+                        className="group mt-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50"
+                        title="Open authenticity PDF (30 recent QA-reviewed tasks, any lifecycle)"
+                      >
+                        <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
+                          {pdfLoading ? "Opening PDF…" : authenticityText(user.results)}
                         </p>
-                      ) : null}
-                      {canRerunPangramWriterAuthenticity ? (
-                        <button
-                          type="button"
-                          disabled={pangramWriterPdfLoading || pangramWriterAuthenticityRunning}
-                          onClick={() => void startPangramWriterAuthenticityReport(user)}
-                          className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          Re-run Pangram report
-                        </button>
-                      ) : null}
-                      <p className="mt-1 text-zinc-500">
-                        Updated {dateLabel(pangramWriterSnapshot.checkedAtIso)}
+                        <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
+                          Click to print / save PDF
+                        </p>
+                      </button>
+                    ) : (
+                      <p className="mt-1">{authenticityText(user.results)}</p>
+                    )}
+                    {authenticityRunning ? (
+                      <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
+                        Authenticity report running in background…
                       </p>
-                    </div>
-                  ) : null}
+                    ) : null}
+                    {canRerunAuthenticity ? (
+                      <button
+                        type="button"
+                        disabled={pdfLoading || authenticityRunning}
+                        onClick={() => void startAuthenticityReport(user)}
+                        className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Re-run authenticity report
+                      </button>
+                    ) : null}
+                    <p className="mt-1 text-zinc-500">
+                      Updated {dateLabel(authenticitySnapshot.checkedAtIso)}
+                    </p>
+                  </div>
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-300`}>
                   {similarityDone && user.userId ? (
@@ -2293,6 +3213,61 @@ export function OffboardingReviewDashboard({
                   </p>
                 </td>
                 <td className={`${tableCellClass} text-xs text-zinc-300`}>
+                  {highRejectionDone && user.userId ? (
+                    <button
+                      type="button"
+                      disabled={highRejectionPdfLoading || highRejectionRunning}
+                      onClick={() => void openHighRejectionPdf(user)}
+                      className="group text-left transition disabled:cursor-not-allowed disabled:opacity-50"
+                      title="Open high task rejection PDF"
+                    >
+                      <p className="text-sky-200/90 underline-offset-2 group-hover:underline">
+                        {highRejectionPdfLoading
+                          ? "Opening PDF…"
+                          : highRejectionSummaryText(highRejectionSnapshot)}
+                      </p>
+                      <p className="mt-1 text-[11px] text-zinc-500 group-hover:text-zinc-400">
+                        Click to print / save PDF
+                      </p>
+                    </button>
+                  ) : (
+                    <p>{highRejectionSummaryText(highRejectionSnapshot)}</p>
+                  )}
+                  {highRejectionSnapshot.flaggedTaskCount > 0 ? (
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      {highRejectionSnapshot.flaggedTaskCount} flagged task
+                      {highRejectionSnapshot.flaggedTaskCount === 1 ? "" : "s"} in batch
+                    </p>
+                  ) : null}
+                  {highRejectionRunning ? (
+                    <p className="mt-1 inline-flex items-center rounded-full border border-sky-800/70 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200/90">
+                      Task rejection report running…
+                    </p>
+                  ) : null}
+                  {canRerunHighRejection ? (
+                    <button
+                      type="button"
+                      disabled={highRejectionRunning}
+                      onClick={() => void startHighRejectionReport(user)}
+                      className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Re-run task rejection report
+                    </button>
+                  ) : user.userId && highRejectionSnapshot.status === "not_run" ? (
+                    <button
+                      type="button"
+                      disabled={highRejectionRunning || generateAllReportsLoading}
+                      onClick={() => void startHighRejectionReport(user)}
+                      className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Run task rejection report
+                    </button>
+                  ) : null}
+                  <p className="mt-1 text-zinc-500">
+                    Updated {dateLabel(highRejectionSnapshot.checkedAtIso)}
+                  </p>
+                </td>
+                <td className={`${tableCellClass} text-xs text-zinc-300`}>
                   {slack.status === "found" && slack.threadUrl ? (
                     <a
                       href={slack.threadUrl}
@@ -2311,6 +3286,11 @@ export function OffboardingReviewDashboard({
                       Thread created {dateLabel(slack.threadCreatedAtIso)} — ready for action
                     </p>
                   ) : null}
+                  {slack.status === "found" && slack.reactionFlags.flags.length > 0 ? (
+                    <p className="mt-1 text-[11px] leading-snug text-zinc-300">
+                      {formatOffboardingSlackReactionFlagSummary(slack.reactionFlags)}
+                    </p>
+                  ) : null}
                   {slack.status === "found" && slack.matchCount > 1 ? (
                     <p className="mt-1 text-[11px] text-zinc-500">
                       {slack.matchCount} matching messages in thread
@@ -2318,7 +3298,12 @@ export function OffboardingReviewDashboard({
                   ) : null}
                   <button
                     type="button"
-                    disabled={!slackArchiveReady || slackSearching || bulkSlackSearchPending}
+                    disabled={
+                      !slackArchiveReady ||
+                      slackSearching ||
+                      bulkSlackSearchPending ||
+                      slackFlagReportPending
+                    }
                     onClick={() => void searchSlackThread(user)}
                     className="mt-1 block text-[11px] text-sky-300/90 underline-offset-2 transition hover:text-sky-200 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -2392,6 +3377,7 @@ export function OffboardingReviewDashboard({
                       running={!!authenticityRunning}
                       pangramWriterRunning={!!pangramWriterAuthenticityRunning}
                       generateAllReportsLoading={generateAllReportsLoading}
+                      investigateRun={investigateRun}
                       templatingRunning={!!templatingUserIds[user.id]}
                       templatingPdfLoading={templatingPdfLoading}
                       similarityPdfLoading={similarityPdfLoading}
@@ -2407,7 +3393,7 @@ export function OffboardingReviewDashboard({
                         user.results,
                       )}
                       error={errorByUserId[user.id]}
-                      onGenerateAllReports={() => generateAllReports(user)}
+                      onGenerateAllReports={() => void generateAllReports(user)}
                       onRunSimilarity={() => void runChecks(user)}
                       onRunAuthenticity={() => void startAuthenticityReport(user)}
                       onRunPangramWriterAuthenticity={() =>
@@ -2422,9 +3408,15 @@ export function OffboardingReviewDashboard({
                       }
                       feedbackFollowThroughRunning={feedbackFollowThroughRunning}
                       feedbackFollowThroughPdfLoading={feedbackFollowThroughPdfLoading}
+                      onRunHighRejectionReport={() => void startHighRejectionReport(user)}
+                      onOpenHighRejectionPdf={() => void openHighRejectionPdf(user)}
+                      highRejectionRunning={highRejectionRunning}
+                      highRejectionPdfLoading={highRejectionPdfLoading}
                       onError={(message) =>
                         setErrorByUserId((prev) => ({ ...prev, [user.id]: message }))
                       }
+                      onRemoveFromDashboard={() => void removeUserFromDashboard(user)}
+                      removeFromDashboardPending={!!removingUserIds[user.id]}
                     />
                   ) : (
                     <OffboardingReviewUserActions

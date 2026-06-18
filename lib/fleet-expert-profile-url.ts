@@ -58,3 +58,26 @@ export function fleetExpertProfileUrlFromUserId(userId: string): string {
   }
   return `https://fleetai.com/dashboard/data/experts/${trimmed.toLowerCase()}`;
 }
+
+/** Fleet data dashboard task URL (`/dashboard/data/tasks/{id}`). */
+export function fleetDashboardTaskUrl(
+  taskId: string,
+  options?: { origin?: string },
+): string {
+  const id = taskId.trim();
+  if (!id) {
+    throw new Error("Task id is required.");
+  }
+  const origin = (options?.origin ?? "https://fleetai.com").replace(/\/$/, "");
+  return `${origin}/dashboard/data/tasks/${encodeURIComponent(id)}`;
+}
+
+export function fleetDashboardTaskLinkHtml(
+  taskId: string,
+  label: string,
+  escapeHtml: (value: string) => string,
+): string {
+  const id = taskId.trim();
+  if (!id) return escapeHtml(label);
+  return `<a href="${escapeHtml(fleetDashboardTaskUrl(id))}">${escapeHtml(label)}</a>`;
+}

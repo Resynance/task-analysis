@@ -12,6 +12,7 @@ import {
 } from "@/lib/offboarding-fleet-task-ingest";
 import {
   fetchAllEvalTasksForUser,
+  enrichFleetUserEvalTasksWithWriterNotes,
 } from "@/lib/fleet-user-eval-tasks";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -91,9 +92,9 @@ export async function fetchAndSaveOffboardingUserFleetTasks(
     cookieOnly: true,
   });
 
-  const fleetTasks = await fetchAllEvalTasksForUser(
+  const fleetTasks = await enrichFleetUserEvalTasksWithWriterNotes(
     { config, accessToken },
-    input.userId,
+    await fetchAllEvalTasksForUser({ config, accessToken }, input.userId),
   );
 
   const ingestLookup = await loadPromptIngestLookup(prisma);

@@ -5,6 +5,7 @@ import {
   scenarioFromRawTarget,
   type RawFleetTaskProjectTargetEmbed,
 } from "@/lib/fleet-task-scenario";
+import { revisionWriterNotesFromVersion } from "@/lib/fleet-recent-task-timeline";
 
 export type FleetUserEvalTaskRow = {
   id: string;
@@ -21,6 +22,14 @@ export type FleetUserEvalTaskRow = {
   userStory: string | null;
   /** True when at least one QA feedback row exists on this task. */
   hasQaFeedback: boolean;
+  /** Writer notes from revision versions (Fleet resubmission_notes / metadata). */
+  writerNotes?: string | null;
+  revisionWriterNotes?: FleetTaskRevisionWriterNote[];
+};
+
+export type FleetTaskRevisionWriterNote = {
+  versionNo: number | null;
+  notes: string;
 };
 
 export type FleetEvalTaskVersionPayload = {
@@ -196,10 +205,145 @@ function rawVersionToPayload(version: RawEvalVersion): FleetEvalTaskVersionPaylo
   };
 }
 
+const VERSION_WRITER_NOTES_SELECT =
+  "task_id,version_no,resubmission_notes,metadata";
+
+type RawVersionWriterNotesRow = {
+  task_id?: string;
+  version_no?: number | null;
+  resubmission_notes?: string | null;
+  metadata?: unknown;
+};
+
+export function formatFleetTaskWriterNotes(
+  notes: FleetTaskRevisionWriterNote[],
+): string | null {
+  if (notes.length === 0) return null;
+  return notes
+    .map((entry) => {
+      const label =
+        entry.versionNo != null ? `v${entry.versionNo}` : "Revision";
+      return `${label}: ${entry.notes}`;
+    })
+    .join("\n\n");
+}
+
+function revisionWriterNoteFromRawVersion(
+  row: RawVersionWriterNotesRow,
+): FleetTaskRevisionWriterNote | null {
+  const notes = revisionWriterNotesFromVersion({
+    resubmissionNotes: row.resubmission_notes?.trim()
+      ? row.resubmission_notes.trim()
+      : null,
+    metadata: row.metadata ?? null,
+  });
+  if (!notes) return null;
+  const versionNo =
+    typeof row.version_no === "number" && Number.isFinite(row.version_no)
+      ? row.version_no
+      : null;
+  return { versionNo, notes };
+}
+
+/** Writer notes left on revision versions (Fleet resubmission_notes / metadata). */
+export async function fetchRevisionWriterNotesByTaskIds(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<Map<string, FleetTaskRevisionWriterNote[]>> {
+  const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
+  const byTaskId = new Map<string, FleetTaskRevisionWriterNote[]>();
+  if (unique.length === 0) return byTaskId;
+
+  const chunkSize = 20;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => encodeURIComponent(id)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_task_versions?` +
+      `select=${encodeURIComponent(VERSION_WRITER_NOTES_SELECT)}` +
+      `&task_id=in.(${inList})` +
+      `&order=version_no.asc`;
+
+    const rows = await supabaseGet<RawVersionWriterNotesRow[]>(url, opts);
+    for (const row of rows) {
+      const taskId = row.task_id?.trim();
+      const note = revisionWriterNoteFromRawVersion(row);
+      if (!taskId || !note) continue;
+      const key = taskId.toLowerCase();
+      const list = byTaskId.get(key) ?? [];
+      list.push(note);
+      byTaskId.set(key, list);
+    }
+  }
+
+  for (const [taskId, notes] of byTaskId.entries()) {
+    byTaskId.set(
+      taskId,
+      [...notes].sort((a, b) => (a.versionNo ?? 0) - (b.versionNo ?? 0)),
+    );
+  }
+
+  return byTaskId;
+}
+
+export async function enrichFleetUserEvalTasksWithWriterNotes<
+  T extends FleetUserEvalTaskRow,
+>(opts: FleetSupabaseClientOptions, tasks: T[]): Promise<T[]> {
+  const notesByTaskId = await fetchRevisionWriterNotesByTaskIds(
+    opts,
+    tasks.map((task) => task.id),
+  );
+  return tasks.map((task) => {
+    const revisionWriterNotes =
+      notesByTaskId.get(task.id.trim().toLowerCase()) ?? [];
+    const writerNotes = formatFleetTaskWriterNotes(revisionWriterNotes);
+    if (!writerNotes) return task;
+    return {
+      ...task,
+      revisionWriterNotes,
+      writerNotes,
+    };
+  });
+}
+
 const VERSION_BY_TASK_SELECT =
   "id,task_id,prompt,env_key,version_no,metadata,factual_answer";
 
 const FIRST_DRAFT_VERSION_SELECT = "id,task_id,env_key,version_no,metadata";
+
+/** Highest `version_no` per task_id (revision count in Fleet). */
+export async function fetchMaxVersionNoByTaskIds(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<Map<string, number>> {
+  const unique = [
+    ...new Set(taskIds.map((id) => id.trim()).filter(Boolean)),
+  ];
+  const maxByTaskId = new Map<string, number>();
+  if (unique.length === 0) return maxByTaskId;
+
+  const chunkSize = 40;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => encodeURIComponent(id)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_task_versions?` +
+      `select=${encodeURIComponent("task_id,version_no")}` +
+      `&task_id=in.(${inList})` +
+      `&order=version_no.desc`;
+
+    const rows = await supabaseGet<RawEvalTaskVersionRow[]>(url, opts);
+    for (const row of rows) {
+      const taskId = row.task_id?.trim().toLowerCase();
+      const versionNo = versionNoFromRaw(row);
+      if (!taskId || versionNo == null) continue;
+      const prev = maxByTaskId.get(taskId) ?? 0;
+      if (versionNo > prev) maxByTaskId.set(taskId, versionNo);
+    }
+  }
+
+  return maxByTaskId;
+}
 
 /** When current_version embed has no prompt, load versions by task_id (newest with text first). */
 export async function fetchBestEvalVersionsByTaskIds(
@@ -366,6 +510,31 @@ export async function fetchAllEvalTasksForUserWithPrompt(
     offset += pageSize;
   }
   return all;
+}
+
+/** Load ingest-shaped Fleet tasks by eval task id (scenario user story included). */
+export async function fetchEvalTasksByIdsForIngest(
+  opts: FleetSupabaseClientOptions,
+  taskIds: string[],
+): Promise<FleetUserEvalTaskDetailRow[]> {
+  const unique = [...new Set(taskIds.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const out: FleetUserEvalTaskDetailRow[] = [];
+  const chunkSize = 40;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => encodeURIComponent(id)).join(",");
+    const url =
+      `${opts.config.restBase}/eval_tasks?` +
+      `select=${encodeURIComponent(USER_TASK_DETAIL_SELECT)}` +
+      `&id=in.(${inList})`;
+
+    const page = await supabaseGet<RawEvalTaskRow[]>(url, opts);
+    out.push(...page.map(flattenFleetUserEvalTaskDetail));
+  }
+
+  return out;
 }
 
 /** Full Fleet task rows for offboarding ingest (current version + metadata). */

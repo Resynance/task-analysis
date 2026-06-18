@@ -67,6 +67,26 @@ describe("fleetTaskToImportedPromptRow", () => {
     });
   });
 
+  it("ingests discarded tasks without Fleet prompt text using a placeholder", () => {
+    const imported = fleetTaskToImportedPromptRow(
+      {
+        ...fleetTask,
+        task_lifecycle_status: "discarded",
+        prompt: null,
+      },
+      {
+        userId: "user-abc",
+        displayName: null,
+        email: null,
+        teamId: null,
+      },
+    );
+
+    expect(imported).not.toBeNull();
+    expect(imported?.row.task_lifecycle_status).toBe("discarded");
+    expect(imported?.row.eval_task_versions?.prompt).toContain("Discarded task");
+  });
+
   it("uses task-level env_key when version embed has no env", () => {
     const imported = fleetTaskToImportedPromptRow(
       {
@@ -82,5 +102,28 @@ describe("fleetTaskToImportedPromptRow", () => {
     );
 
     expect(imported?.row.eval_task_versions?.env_key).toBe("quickbooks");
+  });
+
+  it("stores writer revision notes on the imported row and extra", () => {
+    const imported = fleetTaskToImportedPromptRow(
+      {
+        ...fleetTask,
+        writerNotes: "v2: Fixed verifier mismatch.",
+        revisionWriterNotes: [{ versionNo: 2, notes: "Fixed verifier mismatch." }],
+      },
+      {
+        userId: "user-abc",
+        displayName: null,
+        email: null,
+        teamId: null,
+      },
+    );
+
+    expect(imported?.row.revision_writer_notes).toBe("v2: Fixed verifier mismatch.");
+    expect(imported?.row.revision_writer_notes_by_version).toEqual([
+      { version_no: 2, notes: "Fixed verifier mismatch." },
+    ]);
+    const extra = buildExtra(imported!.row, imported!.projectKey);
+    expect(extra.revision_writer_notes).toBe("v2: Fixed verifier mismatch.");
   });
 });

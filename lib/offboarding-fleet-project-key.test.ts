@@ -25,6 +25,16 @@ describe("projectKeyFromFleetTask", () => {
     ).toBe("tryouts");
   });
 
+  it("slugifies project_name when Fleet project_key is an internal proj_* id", () => {
+    expect(
+      projectKeyFromFleetTask({
+        ...base,
+        project_key: "proj_1775588126638_i71kuo0a9",
+        project_name: "Long-Horizon ",
+      }),
+    ).toBe("long-horizon");
+  });
+
   it("slugifies project_name when key is absent", () => {
     expect(
       projectKeyFromFleetTask({ ...base, project_name: "Offboarding Demo" }),

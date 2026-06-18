@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { SeniorReviewFlagsDashboard } from "@/components/senior-review-flags-dashboard";
+import { loadCachedFleetFeedbackCountsForSnapshot } from "@/lib/senior-review-flags-flaggers";
 import { getSeniorReviewFlagsDashboard } from "@/lib/senior-review-flags";
 import { loadSeniorReviewFlagsOffboardingPresence } from "@/lib/senior-review-flags-offboarding-presence";
 import { seniorReviewFlagsSummary } from "@/lib/senior-review-flags-shared";
@@ -38,6 +39,7 @@ export default async function SeniorReviewFlagsPage() {
 
   const summary = seniorReviewFlagsSummary(snapshot);
   const offboardingPresence = await loadSeniorReviewFlagsOffboardingPresence(prisma);
+  const fleetFeedbackByUserId = loadCachedFleetFeedbackCountsForSnapshot(snapshot);
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 py-14">
@@ -67,6 +69,7 @@ export default async function SeniorReviewFlagsPage() {
       <SeniorReviewFlagsDashboard
         initialSnapshot={snapshot}
         offboardingPresence={offboardingPresence}
+        fleetFeedbackByUserId={fleetFeedbackByUserId}
       />
     </div>
   );

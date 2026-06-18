@@ -359,8 +359,9 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-zinc-800/80 text-zinc-500">
+                      <th className="px-3 py-2 font-medium">ID</th>
                       <th className="px-3 py-2 font-medium">Ingest</th>
-                      <th className="px-3 py-2 font-medium">Verdict</th>
+                      <th className="px-3 py-2 font-medium">is_positive</th>
                       <th className="px-3 py-2 font-medium">Feedback</th>
                       <th className="px-3 py-2 font-medium">Task</th>
                       <th className="px-3 py-2 font-medium">Project</th>
@@ -373,6 +374,9 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
                         key={row.id}
                         className="border-b border-zinc-800/50 last:border-0"
                       >
+                        <td className="px-3 py-2 font-[family-name:var(--font-mono)] text-[11px] text-zinc-500">
+                          {row.id}
+                        </td>
                         <td className="px-3 py-2">
                           {row.ingestStatus === "ingested" ? (
                             reviewerUserHref ? (
@@ -400,7 +404,11 @@ export const OffboardingReviewGetFeedbackModal = forwardRef<
                                 ? "text-emerald-300/90"
                                 : "text-amber-300/90"
                             }
+                            title="Fleet is_positive_feedback — same as CSV is_positive"
                           >
+                            {row.isPositive ? "true" : "false"}
+                          </span>
+                          <span className="mt-0.5 block text-[10px] text-zinc-600">
                             {verdictLabel(row.isPositive)}
                           </span>
                         </td>

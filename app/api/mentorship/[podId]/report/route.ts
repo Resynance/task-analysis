@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { buildMentorshipPodReportData } from "@/lib/mentorship-pod-report";
-import { buildEnrichedUserDisplayNames } from "@/lib/users-directory";
+import { loadMentorshipNameByUserId } from "@/lib/mentorship-fleet-display-names";
 import { prisma } from "@/lib/prisma";
-import { loadUserDisplayNames } from "@/lib/users-lookup";
 
 export async function GET(
   _request: Request,
@@ -14,10 +13,17 @@ export async function GET(
   }
 
   try {
-    const nameByUserId = await buildEnrichedUserDisplayNames(
-      prisma,
-      loadUserDisplayNames(),
-    );
+    const pod = await prisma.mentorshipPod.findUnique({
+      where: { id: podId.trim() },
+      include: { members: { select: { userKey: true } } },
+    });
+    if (!pod) {
+      return NextResponse.json({ error: "Pod not found" }, { status: 404 });
+    }
+
+    const nameByUserId = await loadMentorshipNameByUserId(prisma, {
+      userKeys: pod.members.map((member) => member.userKey),
+    });
     const data = await buildMentorshipPodReportData(
       prisma,
       podId.trim(),

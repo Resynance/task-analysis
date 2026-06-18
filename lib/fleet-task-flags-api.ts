@@ -84,3 +84,65 @@ export async function fetchAllFleetTaskFlags(input: {
     FleetTaskFlagsApiResponse
   >;
 }
+
+export type FleetTaskFlagResolution = "confirmed" | "dismissed";
+
+export async function resolveFleetTaskFlag(input: {
+  cookie: string;
+  dashboardOrigin: string;
+  flagId: string;
+  resolution: FleetTaskFlagResolution;
+  note: string;
+}): Promise<void> {
+  const origin = input.dashboardOrigin.replace(/\/$/, "");
+  const flagId = input.flagId.trim();
+  if (!flagId) {
+    throw new Error("Flag id is required.");
+  }
+
+  const url = `${origin}/api/task-flags/${encodeURIComponent(flagId)}/resolve`;
+  const referer = `${origin}/work/problems/senior-review`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      cookie: input.cookie.trim(),
+      referer,
+    },
+    body: JSON.stringify({
+      resolution: input.resolution,
+      note: input.note.trim(),
+    }),
+    cache: "no-store",
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        "Fleet rejected the session cookie (unauthorized). Paste a fresh fleetai.com Cookie header from DevTools while logged in.",
+      );
+    }
+    throw new Error(
+      `Fleet task-flag resolve returned ${res.status}${text ? `: ${text.slice(0, 200)}` : ""}`,
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return;
+  }
+
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "success" in parsed &&
+    (parsed as { success?: unknown }).success === false
+  ) {
+    throw new Error("Fleet task-flag resolve returned success=false.");
+  }
+}

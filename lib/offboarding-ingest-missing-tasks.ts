@@ -15,10 +15,12 @@ import {
   fetchAllEvalTasksForUserIngest,
   fetchBestEvalVersionsByTaskIds,
   mergeFleetVersionIntoTaskDetail,
+  enrichFleetUserEvalTasksWithWriterNotes,
   type FleetUserEvalTaskDetailRow,
 } from "@/lib/fleet-user-eval-tasks";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
 import { isProductionTaskLifecycleStatus } from "@/lib/task-lifecycle";
+import { envMatchesFilter, type EnvFilter } from "@/lib/task-environment";
 import { syncUsersFromPromptImportRows } from "@/lib/users-json-sync";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { FleetSupabaseClientOptions } from "@/lib/fleet-pass-at-k";
@@ -60,12 +62,17 @@ export type BulkIngestMissingOffboardingTasksResult = {
 async function enrichProductionTasksWithVersionPrompts(
   opts: Parameters<typeof fetchBestEvalVersionsByTaskIds>[0],
   tasks: FleetUserEvalTaskDetailRow[],
+  options?: { includeNonProduction?: boolean },
 ): Promise<FleetUserEvalTaskDetailRow[]> {
-  const needsPrompt = tasks.filter(
-    (task) =>
-      isProductionTaskLifecycleStatus(task.task_lifecycle_status) &&
-      !task.prompt?.trim(),
-  );
+  const needsPrompt = tasks.filter((task) => {
+    if (
+      !options?.includeNonProduction &&
+      !isProductionTaskLifecycleStatus(task.task_lifecycle_status)
+    ) {
+      return false;
+    }
+    return !task.prompt?.trim();
+  });
   if (needsPrompt.length === 0) return tasks;
 
   const versions = await fetchBestEvalVersionsByTaskIds(
@@ -92,13 +99,45 @@ async function ingestMissingOffboardingUserTasksWithLookup(
     userId: string;
     displayName?: string | null;
     email?: string | null;
+    includeNonProduction?: boolean;
+    /** When set, only import tasks whose Fleet project slug matches (lowercase). */
+    projectKeyFilter?: string;
+    /** When set, import tasks whose Fleet project slug is in this list (lowercase). */
+    projectKeyFilters?: string[];
+    /** When set, only import tasks with Fleet `created_at` on or after this instant. */
+    createdSince?: Date;
+    /** When set, only import tasks whose `env_key` matches. */
+    envFilter?: EnvFilter;
   },
 ): Promise<{
   result: IngestMissingOffboardingTasksResult;
   ingestLookup: PromptIngestLookup;
 }> {
+  const includeNonProduction = input.includeNonProduction === true;
+  const projectKeyFilters = new Set(
+    (input.projectKeyFilters?.length
+      ? input.projectKeyFilters
+      : input.projectKeyFilter
+        ? [input.projectKeyFilter]
+        : []
+    )
+      .map((key) => key.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const createdSinceMs = input.createdSince?.getTime() ?? null;
   let fleetTasks = await fetchAllEvalTasksForUserIngest(fleetOpts, input.userId);
-  fleetTasks = await enrichProductionTasksWithVersionPrompts(fleetOpts, fleetTasks);
+  if (createdSinceMs != null) {
+    fleetTasks = fleetTasks.filter((task) => {
+      const created = task.created_at?.trim();
+      if (!created) return false;
+      const ms = Date.parse(created);
+      return Number.isFinite(ms) && ms >= createdSinceMs;
+    });
+  }
+  fleetTasks = await enrichProductionTasksWithVersionPrompts(fleetOpts, fleetTasks, {
+    includeNonProduction,
+  });
+  fleetTasks = await enrichFleetUserEvalTasksWithWriterNotes(fleetOpts, fleetTasks);
 
   const displayName = input.displayName ?? null;
   const email = input.email ?? null;
@@ -112,7 +151,10 @@ async function ingestMissingOffboardingUserTasksWithLookup(
     const status = resolveFleetTaskIngestStatus(task, ingestLookup);
     const wasIngested = status.ingestStatus === "ingested";
 
-    if (!isProductionTaskLifecycleStatus(task.task_lifecycle_status)) {
+    if (
+      !includeNonProduction &&
+      !isProductionTaskLifecycleStatus(task.task_lifecycle_status)
+    ) {
       if (!wasIngested) skippedNonProduction += 1;
       continue;
     }
@@ -124,6 +166,16 @@ async function ingestMissingOffboardingUserTasksWithLookup(
       teamId,
     });
     if (!imported) continue;
+    if (
+      projectKeyFilters.size > 0 &&
+      !projectKeyFilters.has(imported.projectKey.toLowerCase())
+    ) {
+      continue;
+    }
+
+    if (input.envFilter && !envMatchesFilter(task.env_key, input.envFilter)) {
+      continue;
+    }
 
     if (wasIngested) {
       alreadyIngested += 1;
@@ -133,36 +185,26 @@ async function ingestMissingOffboardingUserTasksWithLookup(
     importRows.push(imported);
   }
 
-  if (importRows.length === 0) {
-    let message = "No production tasks to ingest.";
-    if (alreadyIngested > 0) {
-      message = `All production Fleet task(s) already in the local prompt library (${alreadyIngested} matched).`;
-    }
-    if (skippedNonProduction > 0) {
-      message += ` ${skippedNonProduction} missing non-production task(s) were skipped.`;
-    }
-    return {
-      result: {
-        missingFound: 0,
-        alreadyIngested,
-        synced: 0,
-        skipped: 0,
-        skippedNonProduction,
-        usersAdded: 0,
-        usersUpdated: 0,
-        message,
-      },
-      ingestLookup,
-    };
-  }
-
-  const { synced, skipped } = await upsertImportedPromptTaskRows(prisma, importRows);
-  const userSync = syncUsersFromPromptImportRows(importRows);
+  let synced = 0;
+  let skipped = 0;
+  let usersAdded = 0;
+  let usersUpdated = 0;
   let nextLookup = ingestLookup;
-  if (synced > 0) {
-    nextLookup = await loadPromptIngestLookup(prisma);
+
+  if (importRows.length > 0) {
+    const upsert = await upsertImportedPromptTaskRows(prisma, importRows);
+    synced = upsert.synced;
+    skipped = upsert.skipped;
+    const userSync = syncUsersFromPromptImportRows(importRows);
+    usersAdded = userSync.added;
+    usersUpdated = userSync.updated;
+    if (synced > 0) {
+      nextLookup = await loadPromptIngestLookup(prisma);
+    }
   }
 
+  // Always refresh fleet-tasks JSON — extended authenticity and exports read
+  // QA metadata (hasQaFeedback) from this cache, not only ingested production rows.
   await fetchAndSaveOffboardingUserFleetTasks(prisma, {
     cookie: input.cookie,
     userId: input.userId,
@@ -170,22 +212,35 @@ async function ingestMissingOffboardingUserTasksWithLookup(
     email,
   });
 
-  let message = `Synced ${synced} production task(s) into the prompt library.`;
-  if (missingFound > 0 && alreadyIngested > 0) {
-    message = `Ingested ${missingFound} new and refreshed ${alreadyIngested} existing production task(s).`;
-  } else if (missingFound > 0) {
-    message = `Ingested ${missingFound} missing production task(s) into the prompt library.`;
-  } else if (alreadyIngested > 0) {
-    message = `Refreshed ${alreadyIngested} existing production task(s) with Fleet metadata.`;
-  }
-  if (skipped > 0) {
-    message += ` ${skipped} skipped (empty prompt text).`;
-  }
-  if (skippedNonProduction > 0) {
-    message += ` ${skippedNonProduction} missing non-production task(s) were not imported.`;
-  }
-  if (userSync.added > 0 || userSync.updated > 0) {
-    message += ` Updated users.json (${userSync.added} added, ${userSync.updated} updated).`;
+  let message: string;
+  const taskNoun = includeNonProduction ? "task(s)" : "production task(s)";
+
+  if (importRows.length === 0) {
+    message = `No ${taskNoun} to ingest.`;
+    if (alreadyIngested > 0) {
+      message = `All Fleet ${taskNoun} already in the local prompt library (${alreadyIngested} matched).`;
+    }
+    if (skippedNonProduction > 0) {
+      message += ` ${skippedNonProduction} missing non-production task(s) were skipped.`;
+    }
+  } else {
+    message = `Synced ${synced} ${taskNoun} into the prompt library.`;
+    if (missingFound > 0 && alreadyIngested > 0) {
+      message = `Ingested ${missingFound} new and refreshed ${alreadyIngested} existing ${taskNoun}.`;
+    } else if (missingFound > 0) {
+      message = `Ingested ${missingFound} missing ${taskNoun} into the prompt library.`;
+    } else if (alreadyIngested > 0) {
+      message = `Refreshed ${alreadyIngested} existing ${taskNoun} with Fleet metadata.`;
+    }
+    if (skipped > 0) {
+      message += ` ${skipped} skipped (empty prompt text).`;
+    }
+    if (skippedNonProduction > 0) {
+      message += ` ${skippedNonProduction} missing non-production task(s) were not imported.`;
+    }
+    if (usersAdded > 0 || usersUpdated > 0) {
+      message += ` Updated users.json (${usersAdded} added, ${usersUpdated} updated).`;
+    }
   }
 
   return {
@@ -195,8 +250,8 @@ async function ingestMissingOffboardingUserTasksWithLookup(
       synced,
       skipped,
       skippedNonProduction,
-      usersAdded: userSync.added,
-      usersUpdated: userSync.updated,
+      usersAdded,
+      usersUpdated,
       message,
     },
     ingestLookup: nextLookup,
@@ -210,6 +265,11 @@ export async function ingestMissingOffboardingUserTasks(
     userId: string;
     displayName?: string | null;
     email?: string | null;
+    includeNonProduction?: boolean;
+    projectKeyFilter?: string;
+    projectKeyFilters?: string[];
+    createdSince?: Date;
+    envFilter?: EnvFilter;
   },
 ): Promise<IngestMissingOffboardingTasksResult> {
   const apiConfig = loadOffboardingFleetApiConfig();
@@ -239,6 +299,11 @@ export async function ingestMissingOffboardingTasksForUsers(
   prisma: PrismaClient,
   input: {
     cookie: string;
+    includeNonProduction?: boolean;
+    projectKeyFilter?: string;
+    projectKeyFilters?: string[];
+    createdSince?: Date;
+    envFilter?: EnvFilter;
     users: Array<{
       userId: string;
       displayName?: string | null;
@@ -312,6 +377,11 @@ export async function ingestMissingOffboardingTasksForUsers(
             userId: user.userId,
             displayName: user.displayName,
             email: user.email,
+            includeNonProduction: input.includeNonProduction,
+            projectKeyFilter: input.projectKeyFilter,
+            projectKeyFilters: input.projectKeyFilters,
+            createdSince: input.createdSince,
+            envFilter: input.envFilter,
           },
         );
       ingestLookup = nextLookup;
@@ -343,7 +413,8 @@ export async function ingestMissingOffboardingTasksForUsers(
   }
 
   const usersProcessed = users.length - usersFailed;
-  let message = `Processed ${usersProcessed}/${users.length} user(s). Ingested ${totalSynced} missing production task(s).`;
+  const taskNoun = input.includeNonProduction ? "task(s)" : "production task(s)";
+  let message = `Processed ${usersProcessed}/${users.length} user(s). Ingested ${totalSynced} missing ${taskNoun}.`;
   if (usersFailed > 0) {
     message += ` ${usersFailed} user(s) failed.`;
   }

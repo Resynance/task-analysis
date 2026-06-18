@@ -22,7 +22,7 @@ const globalForPrisma = globalThis as unknown as {
  * Bump when the generated client shape changes incompatibly with an older cached instance.
  * (Next dev keeps `globalForPrisma.prisma` across reloads; stale clients reject new selects.)
  */
-const PRISMA_CLIENT_REVISION = 14;
+const PRISMA_CLIENT_REVISION = 15;
 
 function prismaClientIsStale(client: PrismaClient | undefined): boolean {
   if (!client) return true;
@@ -34,6 +34,7 @@ function prismaClientIsStale(client: PrismaClient | undefined): boolean {
     feedback?: unknown;
     mentorshipPod?: unknown;
     mentorshipPodCoachingInsight?: unknown;
+    mentorshipSettings?: unknown;
     podMembership?: unknown;
     openclawWorld?: unknown;
     openRouterApiAuditLog?: unknown;
@@ -46,6 +47,7 @@ function prismaClientIsStale(client: PrismaClient | undefined): boolean {
     delegates.feedback == null ||
     delegates.mentorshipPod == null ||
     delegates.mentorshipPodCoachingInsight == null ||
+    delegates.mentorshipSettings == null ||
     delegates.podMembership == null ||
     delegates.openclawWorld == null ||
     delegates.openRouterApiAuditLog == null ||

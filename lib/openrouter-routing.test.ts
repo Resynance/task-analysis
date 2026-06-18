@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildOpenRouterProviderRouting,
+  isOpenRouterProviderRoutingRetryableError,
   parseOpenRouterProviderAllowFallbacks,
   parseOpenRouterProviderOrder,
 } from "@/lib/openrouter-routing";
@@ -53,5 +54,33 @@ describe("buildOpenRouterProviderRouting", () => {
         openrouterProviderAllowFallbacks: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe("isOpenRouterProviderRoutingRetryableError", () => {
+  it("detects throttling, billing, and provider availability errors", () => {
+    expect(isOpenRouterProviderRoutingRetryableError({ status: 402 })).toBe(true);
+    expect(isOpenRouterProviderRoutingRetryableError({ status: 429 })).toBe(true);
+    expect(isOpenRouterProviderRoutingRetryableError({ status: 502 })).toBe(true);
+    expect(isOpenRouterProviderRoutingRetryableError({ status: 503 })).toBe(true);
+    expect(isOpenRouterProviderRoutingRetryableError({ status: 400 })).toBe(false);
+  });
+
+  it("detects provider errors from message text", () => {
+    expect(
+      isOpenRouterProviderRoutingRetryableError(
+        new Error("402 Insufficient credits. Add more using https://openrouter.ai/settings/credits"),
+      ),
+    ).toBe(true);
+    expect(
+      isOpenRouterProviderRoutingRetryableError(
+        new Error("429 Provider returned error"),
+      ),
+    ).toBe(true);
+    expect(
+      isOpenRouterProviderRoutingRetryableError(
+        new Error("OpenRouter rate limit exceeded"),
+      ),
+    ).toBe(true);
   });
 });

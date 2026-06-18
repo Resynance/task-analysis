@@ -23,10 +23,7 @@ import {
   resolveSlackdumpSqlitePath,
   type SqliteQuery,
 } from "@/lib/slackdump-mentoring-export";
-import {
-  buildEnrichedUserDisplayNames,
-} from "@/lib/users-directory";
-import { loadUserDisplayNames } from "@/lib/users-lookup";
+import { loadMentorshipNameByUserId } from "@/lib/mentorship-fleet-display-names";
 
 function podHasCoachingActivity(
   metrics: ReturnType<typeof computePodMenteeMetricsFromBundle>,
@@ -67,10 +64,8 @@ export async function runCrossPodAnalysisGeneration(
     throw new Error("Create at least one mentorship pod before running cross-pod analysis.");
   }
 
-  const nameByUserId = await buildEnrichedUserDisplayNames(
-    prisma,
-    loadUserDisplayNames(),
-  );
+  const memberKeys = pods.flatMap((pod) => pod.members.map((member) => member.userKey));
+  const nameByUserId = await loadMentorshipNameByUserId(prisma, { userKeys: memberKeys });
 
   let slackDb: SqliteQuery | null = null;
   let slackDbHandle: Database.Database | null = null;

@@ -173,6 +173,14 @@ model MentorshipCrossPodAnalysis {
   updatedAt  DateTime @updatedAt
 }
 
+/// Single-row mentorship program settings (id = "default").
+model MentorshipSettings {
+  id                           String   @id
+  /// When true, mentorship pages attempt Fleet profile lookups for id-only members.
+  autoResolveFleetDisplayNames Boolean  @default(false)
+  updatedAt                    DateTime @updatedAt
+}
+
 /// Manual weekly Slack digest runs from /special-projects/weekly-slack-summary.
 model WeeklySlackSummaryRun {
   id         String   @id @default(cuid())

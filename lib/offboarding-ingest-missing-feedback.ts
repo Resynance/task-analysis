@@ -12,6 +12,7 @@ import {
 import { fetchAndSaveOffboardingUserFleetFeedback } from "@/lib/offboarding-review-fleet-feedback";
 import { fetchAllUserProvidedQaFeedback } from "@/lib/fleet-user-provided-feedback";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
+import { envMatchesFilter, type EnvFilter } from "@/lib/task-environment";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { FleetSupabaseClientOptions } from "@/lib/fleet-pass-at-k";
 
@@ -22,7 +23,30 @@ export type IngestMissingOffboardingFeedbackResult = {
   skipped: number;
   skippedEmptyBody: number;
   skippedSystem: number;
+  skippedOtherEnv: number;
+  skippedOtherProject: number;
   message: string;
+};
+
+export type BulkIngestMissingOffboardingFeedbackUserResult = {
+  userId: string;
+  displayName: string | null;
+  email: string | null;
+  ok: boolean;
+  error: string | null;
+  result: IngestMissingOffboardingFeedbackResult | null;
+};
+
+export type BulkIngestMissingOffboardingFeedbackResult = {
+  userCount: number;
+  usersProcessed: number;
+  usersFailed: number;
+  usersWithSync: number;
+  totalSynced: number;
+  totalSkipped: number;
+  totalMissingFound: number;
+  message: string;
+  users: BulkIngestMissingOffboardingFeedbackUserResult[];
 };
 
 async function ingestMissingOffboardingUserFeedbackWithLookup(
@@ -34,15 +58,26 @@ async function ingestMissingOffboardingUserFeedbackWithLookup(
     userId: string;
     displayName?: string | null;
     email?: string | null;
+    envFilter?: EnvFilter;
+    projectKeyFilters?: string[];
+    createdSince?: Date;
   },
 ): Promise<{
   result: IngestMissingOffboardingFeedbackResult;
   lookup: FeedbackIngestLookup;
 }> {
+  const projectKeyFilterSet = new Set(
+    (input.projectKeyFilters ?? [])
+      .map((key) => key.trim().toLowerCase())
+      .filter(Boolean),
+  );
   const fleetRows = await fetchAllUserProvidedQaFeedback(
     fleetOpts,
     input.userId,
-    { excludeSystem: true },
+    {
+      excludeSystem: true,
+      createdAfter: input.createdSince?.toISOString(),
+    },
   );
 
   const displayName = input.displayName ?? null;
@@ -53,11 +88,26 @@ async function ingestMissingOffboardingUserFeedbackWithLookup(
   let missingFound = 0;
   let skippedEmptyBody = 0;
   let skippedSystem = 0;
+  let skippedOtherEnv = 0;
+  let skippedOtherProject = 0;
   const importRows = [];
 
   for (const row of fleetRows) {
     if (row.isSystem) {
       skippedSystem += 1;
+      continue;
+    }
+
+    if (projectKeyFilterSet.size > 0) {
+      const projectKey = (row.projectKey ?? "").trim().toLowerCase();
+      if (!projectKey || !projectKeyFilterSet.has(projectKey)) {
+        skippedOtherProject += 1;
+        continue;
+      }
+    }
+
+    if (input.envFilter && !envMatchesFilter(row.envKey, input.envFilter)) {
+      skippedOtherEnv += 1;
       continue;
     }
 
@@ -94,6 +144,8 @@ async function ingestMissingOffboardingUserFeedbackWithLookup(
         skipped: 0,
         skippedEmptyBody,
         skippedSystem,
+        skippedOtherEnv,
+        skippedOtherProject,
         message,
       },
       lookup,
@@ -131,6 +183,12 @@ async function ingestMissingOffboardingUserFeedbackWithLookup(
   if (skippedEmptyBody > 0) {
     message += ` ${skippedEmptyBody} missing row(s) had no feedback text.`;
   }
+  if (skippedOtherEnv > 0) {
+    message += ` ${skippedOtherEnv} row(s) skipped for other environments.`;
+  }
+  if (skippedOtherProject > 0) {
+    message += ` ${skippedOtherProject} row(s) skipped for other projects.`;
+  }
 
   return {
     result: {
@@ -140,6 +198,8 @@ async function ingestMissingOffboardingUserFeedbackWithLookup(
       skipped,
       skippedEmptyBody,
       skippedSystem,
+      skippedOtherEnv,
+      skippedOtherProject,
       message,
     },
     lookup: nextLookup,
@@ -153,6 +213,9 @@ export async function ingestMissingOffboardingUserFeedback(
     userId: string;
     displayName?: string | null;
     email?: string | null;
+    envFilter?: EnvFilter;
+    projectKeyFilters?: string[];
+    createdSince?: Date;
   },
 ): Promise<IngestMissingOffboardingFeedbackResult> {
   const apiConfig = loadOffboardingFleetApiConfig();
@@ -174,4 +237,131 @@ export async function ingestMissingOffboardingUserFeedback(
     input,
   );
   return result;
+}
+
+export async function ingestMissingOffboardingFeedbackForUsers(
+  prisma: PrismaClient,
+  input: {
+    cookie: string;
+    envFilter?: EnvFilter;
+    projectKeyFilters?: string[];
+    createdSince?: Date;
+    users: Array<{
+      userId: string;
+      displayName?: string | null;
+      email?: string | null;
+    }>;
+  },
+): Promise<BulkIngestMissingOffboardingFeedbackResult> {
+  const uniqueUsers = new Map<
+    string,
+    { userId: string; displayName: string | null; email: string | null }
+  >();
+  for (const user of input.users) {
+    const userId = user.userId.trim();
+    if (!userId || uniqueUsers.has(userId.toLowerCase())) continue;
+    uniqueUsers.set(userId.toLowerCase(), {
+      userId,
+      displayName: user.displayName?.trim() || null,
+      email: user.email?.trim().toLowerCase() || null,
+    });
+  }
+
+  const users = [...uniqueUsers.values()];
+  if (users.length === 0) {
+    return {
+      userCount: 0,
+      usersProcessed: 0,
+      usersFailed: 0,
+      usersWithSync: 0,
+      totalSynced: 0,
+      totalSkipped: 0,
+      totalMissingFound: 0,
+      message: "No matched Fleet users to ingest feedback for.",
+      users: [],
+    };
+  }
+
+  const apiConfig = loadOffboardingFleetApiConfig();
+  const config = toFleetSupabaseConfig(apiConfig);
+  const fleetOpts = {
+    config,
+    accessToken: resolveFleetAccessToken({
+      cookie: input.cookie,
+      supabaseRef: apiConfig.supabaseRef,
+      cookieOnly: true,
+    }),
+  };
+
+  let lookup = await loadFeedbackIngestLookup(prisma);
+  const perUser: BulkIngestMissingOffboardingFeedbackUserResult[] = [];
+  let usersFailed = 0;
+  let usersWithSync = 0;
+  let totalSynced = 0;
+  let totalSkipped = 0;
+  let totalMissingFound = 0;
+
+  for (const user of users) {
+    try {
+      const { result, lookup: nextLookup } =
+        await ingestMissingOffboardingUserFeedbackWithLookup(
+          prisma,
+          fleetOpts,
+          lookup,
+          {
+            cookie: input.cookie,
+            userId: user.userId,
+            displayName: user.displayName,
+            email: user.email,
+            envFilter: input.envFilter,
+            projectKeyFilters: input.projectKeyFilters,
+            createdSince: input.createdSince,
+          },
+        );
+      lookup = nextLookup;
+      totalSynced += result.synced;
+      totalSkipped += result.skipped;
+      totalMissingFound += result.missingFound;
+      if (result.synced > 0) usersWithSync += 1;
+      perUser.push({
+        userId: user.userId,
+        displayName: user.displayName,
+        email: user.email,
+        ok: true,
+        error: null,
+        result,
+      });
+    } catch (error) {
+      usersFailed += 1;
+      perUser.push({
+        userId: user.userId,
+        displayName: user.displayName,
+        email: user.email,
+        ok: false,
+        error: error instanceof Error ? error.message : "Ingest failed",
+        result: null,
+      });
+    }
+  }
+
+  const usersProcessed = users.length - usersFailed;
+  let message = `Processed ${usersProcessed}/${users.length} user(s). Ingested ${totalSynced} QA feedback row(s).`;
+  if (usersFailed > 0) {
+    message += ` ${usersFailed} user(s) failed.`;
+  }
+  if (input.envFilter && input.envFilter !== "all") {
+    message += " Filtered to the selected environment.";
+  }
+
+  return {
+    userCount: users.length,
+    usersProcessed,
+    usersFailed,
+    usersWithSync,
+    totalSynced,
+    totalSkipped,
+    totalMissingFound,
+    message,
+    users: perUser,
+  };
 }

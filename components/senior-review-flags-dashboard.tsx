@@ -1,19 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FleetSessionStatusBanner } from "@/components/fleet-session-status-banner";
 import { offboardingReviewActivePath } from "@/lib/offboarding-review-dashboard-paths";
 import {
   fleetTaskUrl,
+  attachFleetFeedbackCountsToFlaggers,
+  collectSeniorReviewFlagFlaggers,
   collectSeniorReviewFlagWriters,
+  defaultSeniorReviewFlagFlaggerSortDirection,
   seniorReviewFlagsSummary,
   seniorReviewWriterStorageKey,
+  sortSeniorReviewFlagFlaggers,
 } from "@/lib/senior-review-flags-shared";
 import {
   type SeniorReviewFlagPerson,
   type SeniorReviewFlagRow,
   type SeniorReviewFlagStatus,
+  type SeniorReviewFlagFleetFeedbackCache,
+  type SeniorReviewFlagFlaggerSortColumn,
+  type SeniorReviewFlagSortDirection,
   type SeniorReviewFlagsOffboardingImportResult,
   type SeniorReviewFlagsOffboardingImportSingleResult,
   type SeniorReviewFlagsOffboardingPresence,
@@ -26,6 +33,7 @@ import {
 type Props = {
   initialSnapshot: SeniorReviewFlagsSnapshot;
   offboardingPresence: SeniorReviewFlagsOffboardingPresence;
+  fleetFeedbackByUserId: Record<string, SeniorReviewFlagFleetFeedbackCache>;
 };
 
 type RefreshResponse = {
@@ -108,6 +116,41 @@ function personLabel(person: { fullName: string | null; email: string | null }):
   return person.fullName ?? person.email ?? "—";
 }
 
+function FlaggerSortHeader({
+  label,
+  column,
+  align = "left",
+  activeColumn,
+  direction,
+  onSort,
+}: {
+  label: string;
+  column: SeniorReviewFlagFlaggerSortColumn;
+  align?: "left" | "right";
+  activeColumn: SeniorReviewFlagFlaggerSortColumn;
+  direction: SeniorReviewFlagSortDirection;
+  onSort: (column: SeniorReviewFlagFlaggerSortColumn) => void;
+}) {
+  const active = column === activeColumn;
+  return (
+    <th className={`px-4 py-3 font-medium ${align === "right" ? "text-right" : ""}`}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={`inline-flex items-center gap-1 transition hover:text-zinc-300 ${
+          align === "right" ? "w-full justify-end" : ""
+        } ${active ? "text-zinc-300" : "text-zinc-500"}`}
+        aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : "none"}
+      >
+        <span>{label}</span>
+        <span className="font-mono text-[10px] text-zinc-400" aria-hidden>
+          {active ? (direction === "asc" ? "↑" : "↓") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
+}
+
 function isPersonOnOffboardingRoster(
   person: SeniorReviewFlagPerson,
   slice: SeniorReviewFlagsOffboardingPresenceSlice,
@@ -147,8 +190,12 @@ function importStateKey(
 export function SeniorReviewFlagsDashboard({
   initialSnapshot,
   offboardingPresence,
+  fleetFeedbackByUserId: initialFleetFeedbackByUserId,
 }: Props) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
+  const [fleetFeedbackByUserId, setFleetFeedbackByUserId] = useState(
+    initialFleetFeedbackByUserId,
+  );
   const [status, setStatus] = useState<SeniorReviewFlagStatus>("pending");
   const [reasonFilter, setReasonFilter] = useState<string>("all");
   const [loading, setLoading] = useState(false);
@@ -162,8 +209,109 @@ export function SeniorReviewFlagsDashboard({
   const [bulkImportState, setBulkImportState] = useState<BulkImportState>({
     kind: "idle",
   });
+  const [feedbackFetchPending, setFeedbackFetchPending] = useState(false);
+  const [feedbackFetchError, setFeedbackFetchError] = useState("");
+  const [feedbackFetchNotice, setFeedbackFetchNotice] = useState("");
+  const [flaggerSortColumn, setFlaggerSortColumn] =
+    useState<SeniorReviewFlagFlaggerSortColumn>("flagCount");
+  const [flaggerSortDirection, setFlaggerSortDirection] =
+    useState<SeniorReviewFlagSortDirection>("desc");
 
   const summary = useMemo(() => seniorReviewFlagsSummary(snapshot), [snapshot]);
+
+  const flaggers = useMemo(() => {
+    return attachFleetFeedbackCountsToFlaggers(
+      collectSeniorReviewFlagFlaggers(snapshot),
+      fleetFeedbackByUserId,
+    );
+  }, [snapshot, fleetFeedbackByUserId]);
+
+  const sortedFlaggers = useMemo(
+    () => sortSeniorReviewFlagFlaggers(flaggers, flaggerSortColumn, flaggerSortDirection),
+    [flaggers, flaggerSortColumn, flaggerSortDirection],
+  );
+
+  const toggleFlaggerSort = useCallback((column: SeniorReviewFlagFlaggerSortColumn) => {
+    if (column === flaggerSortColumn) {
+      setFlaggerSortDirection((currentDirection) =>
+        currentDirection === "asc" ? "desc" : "asc",
+      );
+      return;
+    }
+    setFlaggerSortColumn(column);
+    setFlaggerSortDirection(defaultSeniorReviewFlagFlaggerSortDirection(column));
+  }, [flaggerSortColumn]);
+
+  const flaggersMissingFeedback = useMemo(
+    () =>
+      flaggers.filter(
+        (row) => row.flaggerId && row.feedbackCount == null,
+      ).length,
+    [flaggers],
+  );
+
+  const fetchFlaggerFeedback = useCallback(async (mode: "counts" | "full") => {
+    setFeedbackFetchPending(true);
+    setFeedbackFetchError("");
+    setFeedbackFetchNotice("");
+    try {
+      const res = await fetch(
+        "/api/special-projects/senior-review-flags/fetch-flagger-feedback",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode }),
+        },
+      );
+      const data = (await res.json()) as {
+        fleetFeedbackByUserId?: Record<string, SeniorReviewFlagFleetFeedbackCache>;
+        countRefreshed?: number;
+        fullFetched?: number;
+        failures?: Array<{ userId: string; displayName: string | null; error: string }>;
+        error?: string;
+      };
+      if (!res.ok || !data.fleetFeedbackByUserId) {
+        throw new Error(data.error ?? "Fleet feedback fetch failed.");
+      }
+      setFleetFeedbackByUserId(data.fleetFeedbackByUserId);
+      const failureCount = data.failures?.length ?? 0;
+      const countRefreshed = data.countRefreshed ?? 0;
+      const fullFetched = data.fullFetched ?? 0;
+      const parts: string[] = [];
+      if (countRefreshed > 0) {
+        parts.push(
+          `Refreshed review counts for ${countRefreshed} flagger${countRefreshed === 1 ? "" : "s"}`,
+        );
+      }
+      if (fullFetched > 0) {
+        parts.push(
+          `Downloaded full feedback for ${fullFetched} flagger${fullFetched === 1 ? "" : "s"}`,
+        );
+      }
+      setFeedbackFetchNotice(parts.join(" · ") || "Fleet feedback counts updated.");
+      if (failureCount > 0 && data.failures) {
+        setFeedbackFetchError(
+          data.failures
+            .slice(0, 3)
+            .map((row) => `${row.displayName ?? row.userId}: ${row.error}`)
+            .join(" · ") + (failureCount > 3 ? " · …" : ""),
+        );
+      }
+    } catch (fetchError) {
+      setFeedbackFetchError(
+        fetchError instanceof Error ? fetchError.message : "Fleet feedback fetch failed.",
+      );
+    } finally {
+      setFeedbackFetchPending(false);
+    }
+  }, []);
+
+  const autoRefreshCountsStarted = useRef(false);
+  useEffect(() => {
+    if (autoRefreshCountsStarted.current || flaggers.length === 0) return;
+    autoRefreshCountsStarted.current = true;
+    void fetchFlaggerFeedback("counts");
+  }, [fetchFlaggerFeedback, flaggers.length]);
 
   const aiFlaggedWriters = useMemo(
     () =>
@@ -451,6 +599,180 @@ export function SeniorReviewFlagsDashboard({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              QA flaggers
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-zinc-500">
+              Everyone who has filed at least one senior review flag (pending, confirmed, or
+              dismissed), with total flags and Fleet QA reviews completed (matches expert profile
+              QA Stats).
+            </p>
+            <p className="mt-2 text-xs text-zinc-600">
+              {flaggers.length} flagger{flaggers.length === 1 ? "" : "s"} · snapshot from{" "}
+              {formatWhen(snapshot.fetchedAtIso)}
+              {flaggersMissingFeedback > 0
+                ? ` · ${flaggersMissingFeedback} without review counts loaded yet`
+                : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={feedbackFetchPending || flaggers.length === 0}
+              onClick={() => void fetchFlaggerFeedback("counts")}
+              className="rounded-lg border border-sky-800/70 bg-sky-950/30 px-3 py-2 text-xs font-medium text-sky-100 transition hover:bg-sky-950/50 disabled:opacity-50"
+            >
+              {feedbackFetchPending ? "Refreshing review counts…" : "Refresh review counts"}
+            </button>
+            <button
+              type="button"
+              disabled={feedbackFetchPending || flaggers.length === 0}
+              onClick={() => void fetchFlaggerFeedback("full")}
+              className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-400 transition hover:border-zinc-600 hover:text-zinc-200 disabled:opacity-50"
+            >
+              Re-fetch all feedback
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-800/80">
+          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-zinc-800/90 text-xs uppercase tracking-wide text-zinc-500">
+                <FlaggerSortHeader
+                  label="Flagger"
+                  column="flagger"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Flags"
+                  column="flagCount"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Pending"
+                  column="pendingCount"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Confirmed"
+                  column="confirmedCount"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Dismissed"
+                  column="dismissedCount"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Reviews"
+                  column="feedbackCount"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+                <FlaggerSortHeader
+                  label="Flag rate"
+                  column="flagRatePercent"
+                  align="right"
+                  activeColumn={flaggerSortColumn}
+                  direction={flaggerSortDirection}
+                  onSort={toggleFlaggerSort}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              {sortedFlaggers.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-zinc-500">
+                    No flaggers in the current snapshot.
+                  </td>
+                </tr>
+              ) : (
+                sortedFlaggers.map((flagger) => (
+                  <tr
+                    key={`${flagger.flaggerId ?? "unknown"}-${flagger.email ?? flagger.fullName ?? "row"}`}
+                    className="border-b border-zinc-800/50 hover:bg-zinc-900/40"
+                  >
+                    <td className="px-4 py-3 text-zinc-200">
+                      {personLabel({
+                        fullName: flagger.fullName,
+                        email: flagger.email,
+                      })}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-zinc-100">
+                      {flagger.flagCount}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-zinc-400">
+                      {flagger.pendingCount}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-zinc-400">
+                      {flagger.confirmedCount}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-zinc-400">
+                      {flagger.dismissedCount}
+                    </td>
+                    <td
+                      className="px-4 py-3 text-right font-mono text-zinc-300"
+                      title={
+                        flagger.feedbackFetchedAtIso
+                          ? `Fleet reviews completed · fetched ${formatWhen(flagger.feedbackFetchedAtIso)}`
+                          : "Fleet review count not loaded yet"
+                      }
+                    >
+                      {flagger.feedbackCount ?? "—"}
+                    </td>
+                    <td
+                      className="px-4 py-3 text-right font-mono text-zinc-300"
+                      title={
+                        flagger.flagRatePercent != null
+                          ? `${flagger.flagCount} flags ÷ ${flagger.feedbackCount} Fleet reviews`
+                          : flagger.feedbackCount === 0
+                            ? "No Fleet reviews on record"
+                            : "Refresh review counts to compute flag rate"
+                      }
+                    >
+                      {flagger.flagRatePercent != null ? `${flagger.flagRatePercent}%` : "—"}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        {feedbackFetchNotice ? (
+          <p className="mt-3 text-sm text-emerald-300/90">{feedbackFetchNotice}</p>
+        ) : null}
+        {feedbackFetchError ? (
+          <p className="mt-2 text-sm text-rose-300" role="alert">
+            {feedbackFetchError}
+          </p>
+        ) : null}
+        <p className="mt-2 text-xs text-zinc-600">
+          Feedback counts come from Fleet via Get my feedback (
+          <code className="text-zinc-500">projects/offboarding-review/fleet-feedback/</code>
+          ). Requires Fleet login.
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-zinc-800/90 bg-zinc-950/50 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
               Bulk import to offboarding
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-zinc-500">
@@ -497,7 +819,7 @@ export function SeniorReviewFlagsDashboard({
               ? ` · ${bulkImportState.result.alreadyOnDashboard.length} already on Writers`
               : ""}
             {bulkImportState.result.skipped.length > 0
-              ? ` · ${bulkImportState.result.skipped.length} skipped (not in users.json or no Fleet id)`
+              ? ` · ${bulkImportState.result.skipped.length} skipped (not in users.json/Fleet or no Fleet id)`
               : ""}
           </p>
         ) : null}
@@ -674,9 +996,9 @@ function PersonOffboardingImportActions(props: {
             <p
               key={roster}
               className="text-xs text-amber-300/80"
-              title="Not in users/users.json"
+              title="Not found in users.json or Fleet"
             >
-              Not in users.json ({label})
+              Not in users.json or Fleet ({label})
             </p>
           );
         }

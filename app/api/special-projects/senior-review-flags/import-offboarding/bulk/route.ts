@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { resolveFleetCookieForRequest } from "@/lib/fleet-session-api";
 import { importSeniorReviewFlagWritersToOffboarding } from "@/lib/senior-review-flags-offboarding-import";
 import { getSeniorReviewFlagsDashboard } from "@/lib/senior-review-flags";
 import { prisma } from "@/lib/prisma";
@@ -35,11 +36,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest().catch(() => null);
+
     const result = await importSeniorReviewFlagWritersToOffboarding(prisma, {
       snapshot,
       roster: parsed.data.roster ?? "task_writers",
       statuses: parsed.data.statuses ?? [...DEFAULT_STATUSES],
       reasons: parsed.data.reasons ?? [...DEFAULT_AI_REASONS],
+      cookie,
     });
 
     return NextResponse.json({ result });

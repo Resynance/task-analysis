@@ -81,6 +81,27 @@ export function getOffboardingReviewUserStatusesAbsolutePath(
   return resolveRepoRelativePath(defaultRelative);
 }
 
+export function getOffboardingReviewRemovedUsersAbsolutePath(
+  roster: OffboardingReviewRoster = "task_writers",
+): string {
+  const envKey =
+    roster === "qa_feedback"
+      ? "TASK_ANALYSIS_OFFBOARDING_QA_REVIEW_REMOVED_USERS"
+      : "TASK_ANALYSIS_OFFBOARDING_REVIEW_REMOVED_USERS";
+  const defaultRelative =
+    roster === "qa_feedback"
+      ? "projects/offboarding-review/qa-removed-users.json"
+      : "projects/offboarding-review/removed-users.json";
+
+  const configured = (process.env[envKey] ?? "").trim();
+  if (configured) {
+    return path.isAbsolute(configured)
+      ? configured
+      : path.join(process.cwd(), configured);
+  }
+  return resolveRepoRelativePath(defaultRelative);
+}
+
 export function getOffboardingReviewUserNotesAbsolutePath(
   roster: OffboardingReviewRoster = "task_writers",
 ): string {

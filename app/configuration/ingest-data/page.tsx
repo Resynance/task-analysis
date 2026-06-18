@@ -80,6 +80,14 @@ export default function IngestDataPage() {
           rows in the local database. JSON files under <code>prompts/</code> that
           are not task exports (e.g. <code>pass_at_k_scores.json</code>) are
           skipped automatically; move them elsewhere if you prefer a clean folder.
+          To import one project across all environments (disk + Fleet), use{" "}
+          <Link
+            href="/configuration/project-mass-import"
+            className="text-sky-300/90 underline-offset-2 hover:underline"
+          >
+            Project mass import
+          </Link>
+          .
         </p>
 
         {notice ? (

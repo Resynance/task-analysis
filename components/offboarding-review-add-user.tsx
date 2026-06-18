@@ -150,7 +150,7 @@ export function OffboardingReviewAddUser({ roster, existingUserIds, onUserAdded 
                 if (trimmedQuery) void addUser({ query: trimmedQuery });
               }
             }}
-            placeholder="Search users.json…"
+            placeholder="Search users.json or Fleet team…"
             autoComplete="off"
             disabled={addLoading}
             className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-sm text-zinc-200 placeholder:text-zinc-600 focus:border-amber-700/80 focus:outline-none disabled:opacity-50"
@@ -237,7 +237,14 @@ export function OffboardingReviewAddUser({ roster, existingUserIds, onUserAdded 
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 px-3 py-2 text-sm last:border-0"
               >
                 <div>
-                  <p className="font-medium text-zinc-100">{match.displayName}</p>
+                  <p className="font-medium text-zinc-100">
+                    {match.displayName}
+                    {match.source === "fleet" ? (
+                      <span className="ml-2 text-[10px] font-normal uppercase tracking-wide text-sky-300/80">
+                        Fleet
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="font-[family-name:var(--font-mono)] text-xs text-zinc-500">
                     {match.email ?? "No email"} · {match.userId}
                   </p>
@@ -255,7 +262,9 @@ export function OffboardingReviewAddUser({ roster, existingUserIds, onUserAdded 
           })}
         </ul>
       ) : trimmedQuery.length >= 2 && !lookupLoading ? (
-        <p className="text-xs text-zinc-500">No matches in users.json for this search.</p>
+        <p className="text-xs text-zinc-500">
+          No matches in users.json or Fleet team search for this query.
+        </p>
       ) : null}
 
       {error ? (

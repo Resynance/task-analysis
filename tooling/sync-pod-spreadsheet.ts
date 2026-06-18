@@ -129,9 +129,40 @@ export function mergeSpreadsheetRow(existing: SheetRow, candidate: SheetRow): Sh
   };
 }
 
+function looksLikePositionalPodRow(cells: string[]): boolean {
+  const pod = (cells[0] ?? "").trim();
+  const email = (cells[cells.length - 1] ?? "").trim();
+  return /^\d+$/.test(pod) && email.includes("@");
+}
+
+function parsePositionalPodRows(rows: string[][]): SheetRow[] {
+  const byEmail = new Map<string, SheetRow>();
+  for (const row of rows) {
+    if (!looksLikePositionalPodRow(row)) continue;
+    const email = normalizeEmail(row[row.length - 1] ?? "");
+    if (!email) continue;
+    const podNumber = Number.parseInt(row[0]!.trim(), 10);
+    const name = row.slice(1, row.length - 1).join(",").trim();
+    const candidate: SheetRow = {
+      email,
+      name,
+      podNumber,
+      joinDateIso: null,
+      joinDateRaw: "",
+    };
+    const existing = byEmail.get(email);
+    if (!existing) {
+      byEmail.set(email, candidate);
+      continue;
+    }
+    byEmail.set(email, mergeSpreadsheetRow(existing, candidate));
+  }
+  return [...byEmail.values()];
+}
+
 export function parseSpreadsheetRows(content: string): SheetRow[] {
   const rows = parseCsvToRows(content.trim());
-  if (rows.length < 2) return [];
+  if (rows.length === 0) return [];
 
   const header = rows[0]!.map((h) => h.trim().toLowerCase());
   const joinIdx = header.indexOf("join date");
@@ -139,8 +170,14 @@ export function parseSpreadsheetRows(content: string): SheetRow[] {
   if (podIdx < 0) podIdx = header.indexOf("pod");
   const nameIdx = header.indexOf("name");
   const emailIdx = header.indexOf("email");
-  if (joinIdx < 0 || podIdx < 0 || emailIdx < 0) {
-    throw new Error("CSV must include Join Date, Pod/Pod Number, and Email columns");
+
+  if (emailIdx < 0 || podIdx < 0) {
+    if (looksLikePositionalPodRow(rows[0]!)) {
+      return parsePositionalPodRows(rows);
+    }
+    throw new Error(
+      "CSV must include Pod/Pod Number and Email columns, or use pod,name,email rows",
+    );
   }
 
   const byEmail = new Map<string, SheetRow>();
@@ -149,10 +186,10 @@ export function parseSpreadsheetRows(content: string): SheetRow[] {
     if (!email) continue;
     const podRaw = (row[podIdx] ?? "").trim();
     const podNumber = /^\d+$/.test(podRaw) ? Number.parseInt(podRaw, 10) : null;
-    const joinDateRaw = (row[joinIdx] ?? "").trim();
+    const joinDateRaw = joinIdx >= 0 ? (row[joinIdx] ?? "").trim() : "";
     const candidate: SheetRow = {
       email,
-      name: (row[nameIdx] ?? "").trim(),
+      name: nameIdx >= 0 ? (row[nameIdx] ?? "").trim() : "",
       podNumber,
       joinDateIso: parseSpreadsheetJoinDate(joinDateRaw),
       joinDateRaw,

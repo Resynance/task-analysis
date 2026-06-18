@@ -39,6 +39,7 @@ export type PromptLibraryMetaRow = {
   sourceId: string | null;
   taskModality: string | null;
   sourceCreated: Date | null;
+  versionNo: number | null;
 };
 
 const BODY_SEARCH_CHUNK = 280;
@@ -83,6 +84,7 @@ export async function fetchPromptLibraryMeta(
       sourceId: true,
       taskModality: true,
       sourceCreated: true,
+      versionNo: true,
     },
     orderBy: { createdAt: "desc" },
   });

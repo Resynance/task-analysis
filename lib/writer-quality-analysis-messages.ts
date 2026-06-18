@@ -46,6 +46,17 @@ function isIncludedMessage(subtype: string | null): boolean {
   return !EXCLUDED_SUBTYPES.has(s);
 }
 
+function collectRichTextElements(elements: unknown, parts: string[]): void {
+  if (!Array.isArray(elements)) return;
+  for (const el of elements) {
+    if (!el || typeof el !== "object") continue;
+    const record = el as Record<string, unknown>;
+    const text = record.text;
+    if (typeof text === "string" && text.trim()) parts.push(text);
+    collectRichTextElements(record.elements, parts);
+  }
+}
+
 function collectBlockText(block: unknown, parts: string[]): void {
   if (!block || typeof block !== "object") return;
   const b = block as Record<string, unknown>;
@@ -53,7 +64,10 @@ function collectBlockText(block: unknown, parts: string[]): void {
   if (text && typeof text === "object") {
     const t = (text as { text?: string }).text;
     if (typeof t === "string" && t.trim()) parts.push(t);
+  } else if (typeof text === "string" && text.trim()) {
+    parts.push(text);
   }
+  collectRichTextElements(b.elements, parts);
   const elements = b.elements;
   if (Array.isArray(elements)) {
     for (const el of elements) {
@@ -65,7 +79,7 @@ function collectBlockText(block: unknown, parts: string[]): void {
   }
 }
 
-/** Flatten blocks and attachments so emails and expert URLs in bot payloads are searchable. */
+/** Flatten blocks, attachments, and files so names in shared posts and uploads are searchable. */
 export function enrichSlackMessageText(
   txt: string,
   dataJson: string | null | undefined,
@@ -75,23 +89,42 @@ export function enrichSlackMessageText(
 
   try {
     const data = JSON.parse(dataJson) as {
+      text?: string;
       blocks?: unknown[];
       attachments?: Array<{
         text?: string;
+        fallback?: string;
+        title?: string;
         title_link?: string;
         from_url?: string;
         original_url?: string;
+        blocks?: unknown[];
       }>;
+      files?: Array<{ name?: string; title?: string; plain_text?: string }>;
     };
+
+    if (typeof data.text === "string" && data.text.trim()) {
+      parts.push(data.text.trim());
+    }
 
     for (const block of data.blocks ?? []) {
       collectBlockText(block, parts);
     }
     for (const att of data.attachments ?? []) {
       if (att.text?.trim()) parts.push(att.text);
+      if (att.fallback?.trim()) parts.push(att.fallback);
+      if (att.title?.trim()) parts.push(att.title);
+      for (const block of att.blocks ?? []) {
+        collectBlockText(block, parts);
+      }
       for (const url of [att.title_link, att.from_url, att.original_url]) {
         if (url?.trim()) parts.push(url);
       }
+    }
+    for (const file of data.files ?? []) {
+      if (file.name?.trim()) parts.push(file.name);
+      if (file.title?.trim() && file.title !== file.name) parts.push(file.title);
+      if (file.plain_text?.trim()) parts.push(file.plain_text);
     }
   } catch {
     // ignore malformed JSON

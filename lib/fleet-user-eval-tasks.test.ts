@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   flattenFleetUserEvalTask,
   flattenFleetUserEvalTaskDetail,
+  formatFleetTaskWriterNotes,
   hasQaFeedbackFromRawRow,
 } from "@/lib/fleet-user-eval-tasks";
 
@@ -83,5 +84,22 @@ describe("flattenFleetUserEvalTask", () => {
       teamId: "team-1",
       metadata: { verifier_key: "vk-1" },
     });
+  });
+});
+
+describe("formatFleetTaskWriterNotes", () => {
+  it("formats version-labeled notes and joins multiple revisions", () => {
+    expect(
+      formatFleetTaskWriterNotes([
+        { versionNo: 2, notes: "Addressed QA feedback on env setup." },
+        { versionNo: 3, notes: "Clarified expected output format." },
+      ]),
+    ).toBe(
+      "v2: Addressed QA feedback on env setup.\n\nv3: Clarified expected output format.",
+    );
+  });
+
+  it("returns null when no notes exist", () => {
+    expect(formatFleetTaskWriterNotes([])).toBeNull();
   });
 });

@@ -36,7 +36,10 @@ export const projectDataDenyPatterns = [
   { re: /^projects\/[^/]+\/fleet-feedback\//, msg: "projects fleet-feedback export" },
   { re: /^projects\/[^/]+\/snapshot\.json$/, msg: "projects snapshot.json" },
   { re: /^projects\/[^/]+\/added-users\.json$/, msg: "projects added-users.json" },
+  { re: /^projects\/[^/]+\/applicants\.json$/, msg: "projects applicants.json" },
   { re: /^projects\/[^/]+\/qa-added-users\.json$/, msg: "projects qa-added-users.json" },
+  { re: /^projects\/[^/]+\/removed-users\.json$/, msg: "projects removed-users.json" },
+  { re: /^projects\/[^/]+\/qa-removed-users\.json$/, msg: "projects qa-removed-users.json" },
   { re: /^projects\/[^/]+\/expert-task-stats\.json$/, msg: "projects expert-task-stats.json" },
   { re: /^projects\/[^/]+\/user-statuses\.json$/, msg: "projects user-statuses.json" },
   { re: /^projects\/[^/]+\/qa-user-statuses\.json$/, msg: "projects qa-user-statuses.json" },
@@ -44,6 +47,26 @@ export const projectDataDenyPatterns = [
   { re: /^projects\/[^/]+\/qa-user-notes\.json$/, msg: "projects qa-user-notes.json" },
   { re: /^projects\/[^/]+\/qa-flagged-reviewers\.csv$/i, msg: "projects qa-flagged-reviewers.csv" },
   { re: /^projects\/[^/]+\/results\.json$/, msg: "projects results.json" },
+  {
+    re: /^projects\/[^/]+\/investigate-runs\//,
+    msg: "projects investigate-runs orchestrator state",
+  },
+  {
+    re: /^projects\/[^/]+\/fleet-profile-cache\.json$/,
+    msg: "projects fleet-profile-cache.json",
+  },
+  {
+    re: /^projects\/[^/]+\/slack-engagement-analysis\.json$/,
+    msg: "projects slack-engagement-analysis.json",
+  },
+  {
+    re: /^projects\/[^/]+\/slack-analysis-engagement\.json$/,
+    msg: "projects slack-analysis-engagement.json",
+  },
+  {
+    re: /^projects\/senior-review-flags\/flagger-feedback-counts\.json$/,
+    msg: "projects senior-review-flags flagger-feedback-counts.json",
+  },
   {
     re: /^projects\/[^/]+\/[a-z]+-reports\.json$/,
     msg: "projects *-reports.json export",
@@ -59,6 +82,22 @@ export const projectDataDenyPatterns = [
   {
     re: /^projects\/[^/]+\/qa-feedback-conflicts-analysis\.json$/,
     msg: "projects qa-feedback-conflicts-analysis.json",
+  },
+  {
+    re: /^projects\/[^/]+\/reports-batch\//,
+    msg: "projects reports-batch output",
+  },
+  {
+    re: /^projects\/[^/]+\/interest-application-responses\.json$/,
+    msg: "projects interest-application-responses.json",
+  },
+  {
+    re: /^projects\/[^/]+\/interest-application\.csv$/,
+    msg: "projects interest-application.csv",
+  },
+  {
+    re: /^projects\/[^/]+\/detection-results\.json$/,
+    msg: "projects detection-results.json",
   },
   { re: /^projects\/fleet-graded-assessments\//, msg: "graded assessments export tree" },
   { re: /^projects\/.*\/workflow-steps-by-task\//, msg: "projects workflow-steps-by-task export" },
@@ -97,4 +136,10 @@ export const projectDataDenyPatterns = [
   { re: /^projects\/pm\/[^/]+\/sessions\.txt$/i, msg: "projects pm sessions.txt" },
 
   { re: /^users\/.*\.json$/i, msg: "users/ JSON export (PII)" },
+  { re: /^users-[^/]+\.json$/i, msg: "repo-root Slack users JSON export (PII)" },
+
+  { re: /^docs\/.*\.local\.md$/i, msg: "local operator doc (share out-of-band)" },
+
+  { re: /^packages\/.*\.local(\/|$)/i, msg: "local handoff package (share out-of-band)" },
+  { re: /^packages\/.*\.local\.zip$/i, msg: "local handoff package zip (share out-of-band)" },
 ];

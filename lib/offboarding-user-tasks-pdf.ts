@@ -1,4 +1,7 @@
+import { fleetDashboardTaskLinkHtml } from "@/lib/fleet-expert-profile-url";
+
 export type OffboardingUserTasksPdfRow = {
+  taskId: string | null;
   taskKey: string | null;
   project: string | null;
   prompt: string;
@@ -7,6 +10,8 @@ export type OffboardingUserTasksPdfRow = {
   createdAtIso: string | null;
   /** True/false when known from Fleet; null when only in the local library. */
   hasQaFeedback: boolean | null;
+  /** Writer notes from Fleet revision versions (resubmission_notes). */
+  writerNotes: string | null;
 };
 
 export type OffboardingUserTasksPdfInput = {
@@ -48,9 +53,14 @@ function formatQaReviewedLabel(hasQaFeedback: boolean | null): string {
 }
 
 function buildTaskHtml(task: OffboardingUserTasksPdfRow, index: number): string {
+  const label = task.taskKey ?? task.taskId ?? "Task";
+  const taskTitle =
+    task.taskId || task.taskKey
+      ? fleetDashboardTaskLinkHtml(task.taskId ?? task.taskKey ?? label, label, escapeHtml)
+      : escapeHtml(label);
   return `<article class="task">
   <div class="task-head">
-    <strong>${index + 1}. ${escapeHtml(task.taskKey ?? "Task")}</strong>
+    <strong>${index + 1}. ${taskTitle}</strong>
   </div>
   <table class="meta-table">
     <tr><th>Project</th><td>${escapeHtml(task.project ?? "—")}</td></tr>
@@ -61,6 +71,12 @@ function buildTaskHtml(task: OffboardingUserTasksPdfRow, index: number): string 
   </table>
   <h3>Prompt</h3>
   <pre class="prompt">${escapeHtml(task.prompt)}</pre>
+  ${
+    task.writerNotes?.trim()
+      ? `<h3>Writer notes</h3>
+  <pre class="prompt writer-notes">${escapeHtml(task.writerNotes.trim())}</pre>`
+      : ""
+  }
 </article>`;
 }
 
@@ -101,7 +117,10 @@ export function buildOffboardingUserTasksReportHtml(
   .meta-table { border-collapse: collapse; font-size: 9.5pt; margin: 0 0 6pt; width: 100%; }
   .meta-table th { color: #71717a; font-weight: 600; padding: 3pt 8pt 3pt 0; text-align: left; vertical-align: top; width: 22%; }
   .meta-table td { padding: 3pt 0; vertical-align: top; }
-  .prompt { background: #fafafa; border: 1px solid #e4e4e7; border-radius: 5px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 8.5pt; line-height: 1.35; margin: 0; max-height: none; overflow: visible; padding: 8pt; white-space: pre-wrap; word-break: break-word; }
+  a { color: #1d4ed8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .prompt { background: #fafafa; border: 1px solid #e4e4e7; border-radius: 5px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 8.5pt; line-height: 1.35; margin: 0; max-height: none; max-width: 100%; overflow: visible; overflow-wrap: anywhere; padding: 8pt; white-space: pre-wrap; word-break: break-word; }
+  .writer-notes { background: #fafafa; border-color: #d4d4d8; }
   .hint { border: 1px dashed #d4d4d8; border-radius: 6px; color: #71717a; font-size: 9pt; margin-top: 18pt; padding: 8pt; }
   @media print {
     body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
