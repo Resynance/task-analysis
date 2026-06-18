@@ -1,12 +1,20 @@
 import { FeedbackDashboard, type FeedbackRow } from "@/components/feedback-dashboard";
-import { filterRowsByProject } from "@/lib/filter-prompts-by-project";
-import { parseFeedbackPromptQualityRating } from "@/lib/feedback-prompt-quality-rating";
+import {
+  buildFeedbackLibraryPage,
+  fetchFeedbackLibraryMeta,
+  parseFeedbackPromptQualityFilter,
+  parseFeedbackSortParams,
+  parseFeedbackUserFilter,
+  parseFeedbackViewEnvFilter,
+} from "@/lib/feedback-library-page";
+import { parseFeedbackQaOutcomeFilter } from "@/lib/feedback-qa-outcome";
+import { parseFeedbackWriterHelpfulFilter } from "@/lib/feedback-writer-helpful";
 import { filterGuidelinesForUi } from "@/lib/guideline-scope";
+import { parseLibraryPaginationParams } from "@/lib/library-pagination";
 import { prisma } from "@/lib/prisma";
 import {
   buildEnvFilterOptionsFromRows,
   envFilterInList,
-  envMatchesFilter,
   parseEnvFilter,
 } from "@/lib/task-environment";
 import {
@@ -31,18 +39,23 @@ export default async function FeedbackPage({
       : Array.isArray(sp.q) && typeof sp.q[0] === "string"
         ? sp.q[0].trim()
         : "";
+  const userSearchQuery = parseFeedbackUserFilter(sp);
+  const viewEnvFilter = parseFeedbackViewEnvFilter(sp);
+  const promptQualityFilter = parseFeedbackPromptQualityFilter(sp);
+  const qaOutcomeFilter = parseFeedbackQaOutcomeFilter(sp);
+  const writerHelpfulFilter = parseFeedbackWriterHelpfulFilter(sp);
+  const { sort, order } = parseFeedbackSortParams(sp);
+  const { page, perPage } = parseLibraryPaginationParams(sp);
 
-  const [guidelineRows, rows] = await Promise.all([
+  const [guidelineRows, meta] = await Promise.all([
     prisma.guideline.findMany({
       orderBy: { updatedAt: "desc" },
       select: { id: true, name: true },
     }),
-    prisma.feedback.findMany({
-      orderBy: { createdAt: "desc" },
-    }),
+    fetchFeedbackLibraryMeta(prisma),
   ]);
 
-  const metaRows = rows.map((r) => ({
+  const metaRows = meta.map((r) => ({
     projectKey: r.projectKey,
     envKey: r.envKey,
   }));
@@ -86,41 +99,49 @@ export default async function FeedbackPage({
   const selectedGuidelineId =
     guidelines.find((g) => g.id === guidelineParam)?.id ?? guidelines[0]?.id ?? null;
 
-  let scoped = filterRowsByProject(rows, projectFilter);
-  scoped = scoped.filter((r) => envMatchesFilter(r.envKey, envFilter));
-  scoped = scoped.filter((r) =>
-    bodySearchQuery.trim()
-      ? r.body.toLowerCase().includes(bodySearchQuery.toLowerCase())
-      : true,
-  );
+  const library = await buildFeedbackLibraryPage({
+    prisma,
+    meta,
+    projectFilter,
+    envFilter,
+    bodySearchQuery,
+    userSearchQuery,
+    viewEnvFilter,
+    promptQualityFilter,
+    qaOutcomeFilter,
+    writerHelpfulFilter,
+    sort,
+    order,
+    page,
+    perPage,
+  });
 
-  const feedbackRows: FeedbackRow[] = scoped.map((r) => ({
-    id: r.id,
-    body: r.body,
-    score: r.score,
-    rationale: r.rationale,
-    analyzedAt: r.analyzedAt?.toISOString() ?? null,
-    createdAt: r.createdAt.toISOString(),
-    sourceFeedbackId: r.sourceFeedbackId,
-    taskKey: r.taskKey,
-    projectKey: r.projectKey,
-    envKey: r.envKey,
-    createdById: r.createdById,
-    createdByName: r.createdByName,
-    createdByEmail: r.createdByEmail,
-    promptQualityRating: parseFeedbackPromptQualityRating(r.extra),
-  }));
+  const feedbackRows: FeedbackRow[] = library.rows;
 
   return (
     <FeedbackDashboard
       rows={feedbackRows}
       guidelines={guidelines}
       projectFilter={projectFilter}
-      projectFilterOptions={projectFilterOptions}
+      projectFilterOptions={library.projectFilterOptions}
       envFilter={envFilter}
-      envFilterOptions={envFilterOptions}
+      envFilterOptions={library.envFilterOptions}
       bodySearchQuery={bodySearchQuery}
+      userSearchQuery={userSearchQuery}
+      viewEnvFilter={viewEnvFilter}
+      viewEnvOptions={library.viewEnvOptions}
+      promptQualityFilter={promptQualityFilter}
+      qaOutcomeFilter={qaOutcomeFilter}
+      writerHelpfulFilter={writerHelpfulFilter}
+      sortField={sort}
+      sortDirection={order}
       selectedGuidelineId={selectedGuidelineId}
+      page={library.page}
+      perPage={library.perPage}
+      totalFiltered={library.totalFiltered}
+      totalPages={library.totalPages}
+      pendingInScope={library.pendingInScope}
+      userOptions={library.userOptions}
     />
   );
 }

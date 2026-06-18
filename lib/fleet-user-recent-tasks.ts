@@ -202,12 +202,13 @@ function buildRecentTaskSummary(
   };
 }
 
-async function fetchRecentProductionTaskRows(
+async function fetchRecentEvalTaskRows(
   opts: FleetSupabaseClientOptions,
   userId: string,
   limit: number,
+  productionOnly: boolean,
 ): Promise<RawRecentTaskRow[]> {
-  const productionRows: RawRecentTaskRow[] = [];
+  const rows: RawRecentTaskRow[] = [];
   let offset = 0;
 
   for (let pageIndex = 0; pageIndex < RECENT_TASKS_MAX_PAGES; pageIndex++) {
@@ -223,16 +224,29 @@ async function fetchRecentProductionTaskRows(
     if (page.length === 0) break;
 
     for (const row of page) {
-      if (!isProductionTaskLifecycleStatus(row.task_lifecycle_status)) continue;
-      productionRows.push(row);
-      if (productionRows.length >= limit) return productionRows;
+      if (
+        productionOnly &&
+        !isProductionTaskLifecycleStatus(row.task_lifecycle_status)
+      ) {
+        continue;
+      }
+      rows.push(row);
+      if (rows.length >= limit) return rows;
     }
 
     if (page.length < RECENT_TASKS_PAGE_SIZE) break;
     offset += RECENT_TASKS_PAGE_SIZE;
   }
 
-  return productionRows;
+  return rows;
+}
+
+async function fetchRecentProductionTaskRows(
+  opts: FleetSupabaseClientOptions,
+  userId: string,
+  limit: number,
+): Promise<RawRecentTaskRow[]> {
+  return fetchRecentEvalTaskRows(opts, userId, limit, true);
 }
 
 function summariesFromTaskRows(
@@ -376,7 +390,13 @@ export async function fetchRecentEvalTasksWithHistory(
   opts: FleetSupabaseClientOptions,
   userId: string,
   limit = FLEET_RECENT_TASKS_LIMIT,
+  options?: { anyLifecycle?: boolean },
 ): Promise<FleetRecentTaskSummary[]> {
-  const rows = await fetchRecentProductionTaskRows(opts, userId, limit);
+  const rows = await fetchRecentEvalTaskRows(
+    opts,
+    userId,
+    limit,
+    !options?.anyLifecycle,
+  );
   return summariesFromTaskRows(opts, rows);
 }

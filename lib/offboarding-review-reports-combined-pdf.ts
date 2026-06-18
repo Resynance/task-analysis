@@ -1,5 +1,6 @@
 /** Client-safe: merge offboarding HTML reports into one printable document. */
 
+import type { OffboardingReviewSeniorFlagDetail } from "@/lib/offboarding-review-senior-flag-notes";
 import { fleetTaskUrl } from "@/lib/senior-review-flags-shared";
 
 export type OffboardingCombinedReportSection = {
@@ -14,6 +15,9 @@ export type OffboardingCombinedReportsHtmlInput = {
   email: string | null;
   displayName: string | null;
   flagReason?: string | null;
+  flaggedBy?: string | null;
+  reviewerNotes?: string | null;
+  seniorFlagDetails?: OffboardingReviewSeniorFlagDetail[];
   flaggedTaskIds?: string[];
   sections: OffboardingCombinedReportSection[];
 };
@@ -23,7 +27,9 @@ const REPORT_ENTRY_LABELS: Record<string, string> = {
   "pangram-writer-authenticity-report.html": "Pangram authenticity report (task writers)",
   "similarity-report.html": "Similarity analysis",
   "templating-report.html": "Templating analysis",
+  "expert-aht-report.html": "First-draft AHT & Fleet profile",
   "feedback-follow-through-report.html": "Revision feedback follow-through",
+  "high-rejection-report.html": "High task rejection",
   "tasks.html": "Tasks export",
   "recent-tasks.html": "Recent production tasks",
 };
@@ -122,6 +128,23 @@ const COMBINED_PRINT_STYLES = `
   .combined-flag-context ul { margin-top: 6pt; }
   .combined-flag-context li { margin: 3pt 0; }
   .combined-flag-context a { color: #18181b; text-decoration: none; }
+  .combined-flag-detail {
+    border-top: 1px solid #e4e4e7;
+    margin-top: 10pt;
+    padding-top: 10pt;
+  }
+  .combined-flag-detail:first-child {
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .combined-reviewer-note {
+    background: #fafafa;
+    border-left: 3px solid #d4d4d8;
+    margin-top: 6pt;
+    padding: 8pt 10pt;
+    white-space: pre-wrap;
+  }
   .combined-report-section { page-break-before: always; }
   .combined-section-banner {
     border-bottom: 2px solid #d4d4d8;
@@ -135,6 +158,28 @@ const COMBINED_PRINT_STYLES = `
     letter-spacing: 0.08em;
     margin: 0;
     text-transform: uppercase;
+  }
+  .combined-section-body {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .combined-section-body pre,
+  .combined-section-body .prompt,
+  .combined-section-body .writer-notes,
+  .combined-section-body .source-note,
+  .combined-section-body .feedback-body {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .combined-section-body .timeline,
+  .combined-section-body .timeline-entry,
+  .combined-section-body .task,
+  .combined-section-body article {
+    max-width: 100%;
+    min-width: 0;
   }
   .hint {
     border: 1px dashed #d4d4d8;
@@ -162,6 +207,49 @@ function renderFlaggedTasksList(taskIds: string[]): string {
     <ul>${items}</ul>`;
 }
 
+function renderSeniorFlagDetails(
+  details: OffboardingReviewSeniorFlagDetail[],
+): string {
+  if (details.length === 0) return "";
+
+  return details
+    .map((detail) => {
+      const parts = [
+        `<div class="combined-flag-detail">`,
+        `<h3>Flag reason</h3><p>${escapeHtml(detail.reason)}</p>`,
+        `<h3>Flagged by</h3><p>${escapeHtml(detail.flaggedBy)}</p>`,
+      ];
+      if (detail.reviewerNote?.trim()) {
+        parts.push(
+          `<h3>Reviewer note</h3><div class="combined-reviewer-note">${escapeHtml(detail.reviewerNote.trim())}</div>`,
+        );
+      }
+      parts.push("</div>");
+      return parts.join("\n");
+    })
+    .join("\n");
+}
+
+function renderLegacyFlagContext(input: {
+  flagReason: string | null;
+  flaggedBy: string | null;
+  reviewerNotes: string | null;
+}): string {
+  const parts: string[] = [];
+  if (input.flagReason) {
+    parts.push(`<h3>Flag reason</h3><p>${escapeHtml(input.flagReason)}</p>`);
+  }
+  if (input.flaggedBy) {
+    parts.push(`<h3>Flagged by</h3><p>${escapeHtml(input.flaggedBy)}</p>`);
+  }
+  if (input.reviewerNotes) {
+    parts.push(
+      `<h3>Reviewer note</h3><div class="combined-reviewer-note">${escapeHtml(input.reviewerNotes)}</div>`,
+    );
+  }
+  return parts.join("\n");
+}
+
 export function buildOffboardingCombinedReportsHtml(
   input: OffboardingCombinedReportsHtmlInput,
 ): string {
@@ -171,13 +259,20 @@ export function buildOffboardingCombinedReportsHtml(
     input.userId;
   const generatedText = formatGeneratedAt(input.generatedAtIso);
   const flagReason = input.flagReason?.trim() || null;
+  const flaggedBy = input.flaggedBy?.trim() || null;
+  const reviewerNotes = input.reviewerNotes?.trim() || null;
+  const seniorFlagDetails = input.seniorFlagDetails ?? [];
   const flaggedTaskIds = (input.flaggedTaskIds ?? [])
     .map((taskId) => taskId.trim())
     .filter(Boolean);
+  const flagDetailsHtml =
+    seniorFlagDetails.length > 0
+      ? renderSeniorFlagDetails(seniorFlagDetails)
+      : renderLegacyFlagContext({ flagReason, flaggedBy, reviewerNotes });
   const flagContextBlock =
-    flagReason || flaggedTaskIds.length > 0
+    flagDetailsHtml || flaggedTaskIds.length > 0
       ? `<div class="combined-flag-context">
-    ${flagReason ? `<h3>Flag reason</h3><p>${escapeHtml(flagReason)}</p>` : ""}
+    ${flagDetailsHtml}
     ${renderFlaggedTasksList(flaggedTaskIds)}
   </div>`
       : "";

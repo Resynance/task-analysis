@@ -82,11 +82,12 @@ export async function POST(req: Request) {
       parsed.data.query!,
       parsed.data.notes ?? null,
       roster,
+      { cookie: await resolveFleetCookieForRequest().catch(() => null) },
     );
 
     if (outcome.kind === "not_found") {
       return NextResponse.json(
-        { error: "No user found matching that name or email in users.json." },
+        { error: "No user found matching that name or email in users.json or Fleet team search." },
         { status: 404 },
       );
     }

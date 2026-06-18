@@ -14,12 +14,19 @@ import {
   loadOffboardingFeedbackFollowThroughPdfInput,
   loadOffboardingFeedbackFollowThroughPdfInputSync,
 } from "@/lib/offboarding-feedback-follow-through-pdf-data";
+import { buildOffboardingHighRejectionReportHtml } from "@/lib/offboarding-review-high-rejection-pdf";
+import { loadOffboardingHighRejectionPdfInputSync } from "@/lib/offboarding-review-high-rejection-pdf-data";
+import {
+  buildOffboardingExpertAhtReportHtml,
+} from "@/lib/offboarding-review-expert-aht-pdf";
+import { resolveOffboardingExpertAhtPdfInput } from "@/lib/offboarding-review-expert-aht-pdf-data";
 import { buildOffboardingRecentTasksReportHtml } from "@/lib/offboarding-recent-tasks-pdf";
 import { loadOffboardingRecentTasksFeedbackAnalysis } from "@/lib/offboarding-recent-tasks-feedback-analysis-store";
 import { fetchOffboardingUserRecentTasks } from "@/lib/offboarding-review-recent-tasks";
 import { buildOffboardingUserTasksReportHtml } from "@/lib/offboarding-user-tasks-pdf";
 import { loadOffboardingUserTasksPdfInput } from "@/lib/offboarding-user-tasks-pdf-data";
 import { OFFBOARDING_COMBINED_REPORT_MAX_TASKS } from "@/lib/offboarding-review-shared";
+import type { OffboardingReviewSeniorFlagDetail } from "@/lib/offboarding-review-senior-flag-notes";
 import {
   renderOffboardingAuthenticityReportHtml,
 } from "@/lib/offboarding-review-authenticity-pdf-render";
@@ -29,7 +36,9 @@ export type OffboardingReportKind =
   | "pangram_writer_authenticity"
   | "similarity"
   | "templating"
+  | "expert_aht"
   | "feedback_follow_through"
+  | "high_rejection"
   | "tasks"
   | "recent_tasks";
 
@@ -39,12 +48,17 @@ export type OffboardingReportEntry = {
   html: string;
 };
 
+import type { OffboardingReviewSeniorFlagDetail } from "@/lib/offboarding-review-senior-flag-notes";
+
 export type OffboardingUserReportsInput = {
   userId: string;
   email: string | null;
   displayName?: string | null;
   /** Why the user was flagged for offboarding review (cover page). */
   flagReason?: string | null;
+  flaggedBy?: string | null;
+  reviewerNotes?: string | null;
+  seniorFlagDetails?: OffboardingReviewSeniorFlagDetail[];
   /** Task keys/ids tied to the flag import (cover page). */
   flaggedTaskIds?: string[];
   /** Relevant task ids for authenticity/Pangram report resolution. */
@@ -125,6 +139,26 @@ export async function collectCachedAnalysisReportEntries(
   }
 
   return entries;
+}
+
+function collectHighRejectionReportEntry(
+  input: OffboardingUserReportsInput,
+): OffboardingReportEntry | null {
+  try {
+    const pdfInput = loadOffboardingHighRejectionPdfInputSync({
+      userId: input.userId,
+      displayName: input.displayName ?? null,
+      email: input.email,
+      flagReason: input.flagReason ?? null,
+    });
+    return {
+      kind: "high_rejection",
+      filename: "high-rejection-report.html",
+      html: buildOffboardingHighRejectionReportHtml(pdfInput),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function collectFeedbackFollowThroughReportEntry(
@@ -231,15 +265,43 @@ async function collectTasksReportEntry(
   };
 }
 
+async function collectExpertAhtReportEntry(
+  input: OffboardingUserReportsInput,
+): Promise<OffboardingReportEntry | null> {
+  const pdfInput = await resolveOffboardingExpertAhtPdfInput({
+    userId: input.userId,
+    email: input.email,
+    displayName: input.displayName,
+    cookie: input.cookie,
+  });
+  if (!pdfInput) return null;
+
+  return {
+    kind: "expert_aht",
+    filename: "expert-aht-report.html",
+    html: buildOffboardingExpertAhtReportHtml(pdfInput),
+  };
+}
+
 export async function collectOffboardingReportEntries(
   prisma: PrismaClient,
   input: OffboardingUserReportsInput,
 ): Promise<OffboardingReportEntry[]> {
   const entries = await collectCachedAnalysisReportEntries(prisma, input);
 
+  const expertAht = await collectExpertAhtReportEntry(input);
+  if (expertAht) {
+    entries.push(expertAht);
+  }
+
   const feedbackFollowThrough = await collectFeedbackFollowThroughReportEntry(input);
   if (feedbackFollowThrough) {
     entries.push(feedbackFollowThrough);
+  }
+
+  const highRejection = collectHighRejectionReportEntry(input);
+  if (highRejection) {
+    entries.push(highRejection);
   }
 
   const recentTasks = await collectRecentTasksReportEntry(input, {

@@ -4,6 +4,7 @@ import {
   buildWriterQualityAnalysisReport,
   defaultWriterQualityArchivePathForUi,
 } from "@/lib/writer-quality-analysis";
+import { loadSeniorReviewFlagsOffboardingPresence } from "@/lib/senior-review-flags-offboarding-presence";
 import { prisma } from "@/lib/prisma";
 import type { Metadata } from "next";
 
@@ -14,7 +15,10 @@ export const metadata: Metadata = {
 };
 
 export default async function WriterQualityAnalysisPage() {
-  const built = await buildWriterQualityAnalysisReport(prisma);
+  const [built, offboardingPresence] = await Promise.all([
+    buildWriterQualityAnalysisReport(prisma),
+    loadSeniorReviewFlagsOffboardingPresence(prisma),
+  ]);
   const report = built.ok ? built.report : null;
   const loadError = built.ok ? null : built.error;
 
@@ -44,6 +48,7 @@ export default async function WriterQualityAnalysisPage() {
         report={report}
         loadError={loadError}
         archivePathDisplay={defaultWriterQualityArchivePathForUi()}
+        offboardingPresence={offboardingPresence.task_writers}
       />
     </div>
   );

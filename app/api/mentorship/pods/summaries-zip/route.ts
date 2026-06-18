@@ -3,9 +3,11 @@ import { chromium } from "playwright";
 import { NextResponse } from "next/server";
 import { buildMentorshipPodReportData } from "@/lib/mentorship-pod-report";
 import { buildMentorshipPodReportPdfHtml } from "@/lib/mentorship-pod-report-pdf";
-import { buildEnrichedUserDisplayNames } from "@/lib/users-directory";
+import {
+  loadAllMentorshipMemberUserKeys,
+  loadMentorshipNameByUserId,
+} from "@/lib/mentorship-fleet-display-names";
 import { prisma } from "@/lib/prisma";
-import { loadUserDisplayNames } from "@/lib/users-lookup";
 
 export const runtime = "nodejs";
 
@@ -57,10 +59,10 @@ export async function GET() {
       );
     }
 
-    const nameByUserId = await buildEnrichedUserDisplayNames(
-      prisma,
-      loadUserDisplayNames(),
-    );
+    const memberKeys = await loadAllMentorshipMemberUserKeys(prisma);
+    const nameByUserId = await loadMentorshipNameByUserId(prisma, {
+      userKeys: memberKeys,
+    });
 
     const reports = await Promise.all(
       pods.map(async (pod) => {

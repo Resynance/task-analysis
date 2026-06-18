@@ -212,15 +212,6 @@ export function MentorshipPodSlackEngagement(props: {
           }
         />
       </div>
-
-      <p className="mt-4 text-xs leading-relaxed text-zinc-600">
-        Active % uses pod members matched via CSV + Slack emails when possible; otherwise the
-        full channel roster. Mentor reply rate counts multi-message threads started in the
-        window by non-mentors, then checks for a later message from anyone counted as a mentor:
-        Slack intro block, pod members with mentor role (matched via CSV), or extra ids in{" "}
-        <code className="font-mono text-zinc-500">MENTORSHIP_EXTRA_MENTOR_SLACK_IDS</code>.
-        Standalone posts with no replies are excluded.
-      </p>
     </section>
   );
 }

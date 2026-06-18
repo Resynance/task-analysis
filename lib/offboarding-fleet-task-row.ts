@@ -2,6 +2,11 @@ import type { ImportedPromptTaskRow } from "@/lib/dataset/import-prompts-json";
 import type { TaskRow } from "@/lib/dataset/prompts-json";
 import { projectKeyFromFleetTask } from "@/lib/offboarding-fleet-project-key";
 import type { FleetUserEvalTaskDetailRow } from "@/lib/fleet-user-eval-tasks";
+import { isDiscardedTaskLifecycleStatus } from "@/lib/task-lifecycle";
+
+/** Stored when Fleet has no version prompt for a discarded task (metadata-only ingest). */
+export const DISCARDED_TASK_PLACEHOLDER_PROMPT =
+  "[Discarded task — prompt text not available in Fleet]";
 
 export function fleetTaskToImportedPromptRow(
   task: FleetUserEvalTaskDetailRow,
@@ -12,7 +17,10 @@ export function fleetTaskToImportedPromptRow(
     teamId: string | null;
   },
 ): ImportedPromptTaskRow | null {
-  const prompt = task.prompt?.trim();
+  let prompt = task.prompt?.trim() ?? "";
+  if (!prompt && isDiscardedTaskLifecycleStatus(task.task_lifecycle_status)) {
+    prompt = DISCARDED_TASK_PLACEHOLDER_PROMPT;
+  }
   if (!prompt) return null;
 
   const envKey = task.env_key?.trim() || undefined;
@@ -39,6 +47,13 @@ export function fleetTaskToImportedPromptRow(
     task_scenario_id: task.taskScenarioId ?? undefined,
     scenario_title: task.scenarioTitle ?? undefined,
     user_story: task.userStory ?? undefined,
+    revision_writer_notes: task.writerNotes?.trim() || undefined,
+    revision_writer_notes_by_version: task.revisionWriterNotes?.length
+      ? task.revisionWriterNotes.map((entry) => ({
+          version_no: entry.versionNo,
+          notes: entry.notes,
+        }))
+      : undefined,
     eval_task_versions: {
       id: task.evalVersionId ?? `${task.id}:eval`,
       prompt,

@@ -49,6 +49,13 @@ export async function POST(req: Request) {
     }
 
     const roster = parsed.data.roster ?? "task_writers";
+    if (roster === "task_writers") {
+      return NextResponse.json(
+        { error: "CSV roster sync is disabled for the task writers dashboard." },
+        { status: 400 },
+      );
+    }
+
     const statusPolicy = (parsed.data.statusPolicy ??
       "fill_missing") as OffboardingRosterSyncStatusPolicy;
     const configured = describeOffboardingRosterSyncSources(roster);

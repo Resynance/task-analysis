@@ -88,4 +88,29 @@ describe("findOffboardingSlackThreadForUser", () => {
     });
     expect(match?.threadTs).toBe("400");
   });
+
+  it("matches when the name appears only in an uploaded file title in a reply", () => {
+    const messages = [
+      msg(1780768040, ""),
+      msg(
+        1780776456,
+        "Here's the combined report for review",
+        "1780768040.380589",
+      ),
+    ];
+    messages[1] = {
+      ...messages[1]!,
+      text: [
+        messages[1]!.text,
+        "Offboarding combined reports — Toby Belfield.pdf",
+      ].join("\n"),
+    };
+
+    const match = findOffboardingSlackThreadForUser(messages, {
+      matchedDisplayName: "Toby Belfield",
+      csvName: null,
+      csvEmail: "toby.belfield@gmail.com",
+    });
+    expect(match?.threadTs).toBe("1780768040.380589");
+  });
 });

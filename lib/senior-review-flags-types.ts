@@ -5,6 +5,7 @@ export type SeniorReviewFlagStatus = "pending" | "confirmed" | "dismissed";
 export type SeniorReviewFlagReason =
   | "ai_generated"
   | "repeatedly_ignores_qa_feedback"
+  | "high_task_rejection_rate"
   | "poor_feedback_from_previous_qa"
   | "possible_duplicate"
   | "other"
@@ -138,3 +139,34 @@ export type SeniorReviewFlagWriterAggregate = {
 };
 
 export type SeniorReviewFlagImportRole = "task_author" | "qa_flagger";
+
+export type SeniorReviewFlagFleetFeedbackCache = {
+  feedbackCount: number;
+  fetchedAtIso: string;
+};
+
+export type SeniorReviewFlagFlaggerAggregate = {
+  flaggerId: string | null;
+  fullName: string | null;
+  email: string | null;
+  flagCount: number;
+  pendingCount: number;
+  confirmedCount: number;
+  dismissedCount: number;
+  /** Fleet QA feedback count (Get my feedback), null until fetched. */
+  feedbackCount: number | null;
+  feedbackFetchedAtIso: string | null;
+  /** Flags ÷ Fleet feedback count, null when feedback is unknown or zero. */
+  flagRatePercent: number | null;
+};
+
+export type SeniorReviewFlagFlaggerSortColumn =
+  | "flagger"
+  | "flagCount"
+  | "pendingCount"
+  | "confirmedCount"
+  | "dismissedCount"
+  | "feedbackCount"
+  | "flagRatePercent";
+
+export type SeniorReviewFlagSortDirection = "asc" | "desc";

@@ -1,5 +1,6 @@
 /** Client-safe types and helpers (no Node/fs/Prisma imports). */
 
+import type { OffboardingSlackReactionFlagSummary } from "@/lib/offboarding-review-slack-reaction-flags";
 import type { FleetExpertFirstDraftAhtBucket } from "@/lib/fleet-expert-first-draft-aht";
 import type { OffboardingReviewWorkflowStatus } from "@/lib/offboarding-review-workflow-status";
 
@@ -58,6 +59,20 @@ export type OffboardingReviewFeedbackFollowThroughSnapshot = {
   error: string | null;
 };
 
+/** Optional report for writers flagged for high task rejection rates. */
+export type OffboardingReviewHighRejectionSnapshot = {
+  status: "not_run" | "completed" | "failed";
+  checkedAtIso: string | null;
+  taskCount: number;
+  classifiedFeedbackCount: number;
+  rejectedCount: number;
+  approvedCount: number;
+  rejectionRatePercent: number | null;
+  tasksWithRejectionCount: number;
+  flaggedTaskCount: number;
+  error: string | null;
+};
+
 /** Max QA-reviewed tasks (any lifecycle) for offboarding authenticity analysis / PDF. */
 export const OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS = 30;
 
@@ -69,6 +84,9 @@ export const OFFBOARDING_AUTHENTICITY_MAX_RECENT_TASKS = 15;
 
 /** Max production tasks scanned for offboarding templating analysis. */
 export const OFFBOARDING_TEMPLATING_MAX_TASKS = 50;
+
+/** Max tasks fetched for the high task-rejection optional report (any lifecycle). */
+export const OFFBOARDING_HIGH_REJECTION_MAX_TASKS = 50;
 
 /** Max full-task rows in the combined offboarding reports PDF. */
 export const OFFBOARDING_COMBINED_REPORT_MAX_TASKS = 40;
@@ -114,13 +132,15 @@ export type OffboardingReviewSlackThreadSnapshot = {
   threadCreatedAtIso: string | null;
   previewText: string | null;
   matchCount: number;
+  /** Legend reaction flags detected on the matched thread (from slackdump archive). */
+  reactionFlags: OffboardingSlackReactionFlagSummary;
   error: string | null;
 };
 
 export type OffboardingReviewResultSnapshot = {
   authenticity: OffboardingReviewAuthenticitySnapshot;
   extendedAuthenticity: OffboardingReviewAuthenticitySnapshot;
-  /** Optional Pangram v3 report for task writers (10 production or recent tasks). */
+  /** Pangram v3 report for task writers (10 production or recent tasks). Default investigate step. */
   pangramWriterAuthenticity: OffboardingReviewAuthenticitySnapshot;
   similarity: OffboardingReviewSimilaritySnapshot;
   templating: OffboardingReviewTemplatingSnapshot;
@@ -157,12 +177,14 @@ export function offboardingUserHasExportableReports(input: {
   promptCount: number;
   results: OffboardingReviewResultSnapshot;
   feedbackFollowThrough?: OffboardingReviewFeedbackFollowThroughSnapshot;
+  highRejectionReport?: OffboardingReviewHighRejectionSnapshot;
 }): boolean {
   if (!input.userId) return false;
   return (
     offboardingUserHasCachedReportCandidates(input.results) ||
     input.promptCount > 0 ||
-    input.feedbackFollowThrough?.status === "completed"
+    input.feedbackFollowThrough?.status === "completed" ||
+    input.highRejectionReport?.status === "completed"
   );
 }
 
@@ -206,6 +228,8 @@ export type OffboardingReviewPerson = {
   qaFeedbackConflicts: OffboardingReviewQaFeedbackConflictsSnapshot;
   /** Whether revision-requested QA feedback was addressed on recent tasks (task writers). */
   feedbackFollowThrough: OffboardingReviewFeedbackFollowThroughSnapshot;
+  /** QA rejection patterns on the writer's own tasks (default in generate-all for task writers). */
+  highRejectionReport: OffboardingReviewHighRejectionSnapshot;
   results: OffboardingReviewResultSnapshot;
   /** True when the row was added from the dashboard (not the source CSV). */
   addedManually?: boolean;
@@ -217,6 +241,9 @@ export type OffboardingReviewPerson = {
 const IGNORES_QA_FEEDBACK_FLAG_RE =
   /repeatedly ignores qa feedback|repeatedly_ignores_qa_feedback/i;
 
+const HIGH_TASK_REJECTION_FLAG_RE =
+  /high(?:\s+rate\s+of)?\s+(?:task\s+)?rejection|high_task_rejection(?:_rate)?|high rejection rate on tasks/i;
+
 /** True when senior-review import notes cite the ignores-QA-feedback flag reason. */
 export function personFlaggedForIgnoringFeedback(
   person: Pick<OffboardingReviewPerson, "notes" | "source" | "conclusion">,
@@ -227,10 +254,22 @@ export function personFlaggedForIgnoringFeedback(
   return IGNORES_QA_FEEDBACK_FLAG_RE.test(text);
 }
 
+/** True when roster notes cite a high task-rejection flag reason. */
+export function personFlaggedForHighTaskRejectionRate(
+  person: Pick<OffboardingReviewPerson, "notes" | "source" | "conclusion">,
+): boolean {
+  const text = [person.notes, person.source, person.conclusion]
+    .filter(Boolean)
+    .join(" ");
+  return HIGH_TASK_REJECTION_FLAG_RE.test(text);
+}
+
 export type OffboardingReviewUserLookupMatch = {
   userId: string;
   displayName: string;
   email: string | null;
+  /** Present when the match came from a live Fleet team search rather than users.json. */
+  source?: "local" | "fleet";
 };
 
 /** Case-insensitive match on CSV name, matched display name, email, or Fleet user id. */
@@ -238,6 +277,113 @@ export function offboardingPersonDedupeKey(user: OffboardingReviewPerson): strin
   if (user.userId) return `id:${user.userId.toLowerCase()}`;
   if (user.csvEmail) return `email:${user.csvEmail.toLowerCase()}`;
   return `row:${user.id}`;
+}
+
+const FLEET_USER_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function offboardingDisplayNameLooksLikeUserId(
+  displayName: string,
+  userId: string,
+): boolean {
+  const trimmed = displayName.trim();
+  if (!trimmed) return true;
+  if (trimmed.toLowerCase() === userId.toLowerCase()) return true;
+  return FLEET_USER_ID_RE.test(trimmed);
+}
+
+function pickOffboardingResolvedName(input: {
+  userId: string | null;
+  current: string | null;
+  usersJsonName: string | null;
+  fleetName: string | null;
+}): string | null {
+  const userId = input.userId?.trim() ?? "";
+  const candidates = [input.usersJsonName, input.current, input.fleetName];
+
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim() ?? "";
+    if (!trimmed) continue;
+    if (userId && offboardingDisplayNameLooksLikeUserId(trimmed, userId)) continue;
+    return trimmed;
+  }
+
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim() ?? "";
+    if (trimmed) return trimmed;
+  }
+
+  return null;
+}
+
+/** Merge Fleet profile cache / users.json onto a dashboard row's visible name and email. */
+export function applyOffboardingFleetProfileIdentity(input: {
+  userId: string | null;
+  csvName: string | null;
+  matchedDisplayName: string | null;
+  csvEmail: string | null;
+  usersJsonFullName?: string | null;
+  usersJsonEmail?: string | null;
+  fleetProfile?: { fullName: string; email: string | null } | null;
+}): {
+  csvName: string | null;
+  matchedDisplayName: string | null;
+  csvEmail: string | null;
+} {
+  const fleetName = input.fleetProfile?.fullName ?? null;
+  const fleetEmail = input.fleetProfile?.email?.trim().toLowerCase() ?? null;
+  const usersJsonEmail = input.usersJsonEmail?.trim().toLowerCase() ?? null;
+
+  return {
+    csvName: pickOffboardingResolvedName({
+      userId: input.userId,
+      current: input.csvName,
+      usersJsonName: input.usersJsonFullName ?? null,
+      fleetName,
+    }),
+    matchedDisplayName: pickOffboardingResolvedName({
+      userId: input.userId,
+      current: input.matchedDisplayName,
+      usersJsonName: input.usersJsonFullName ?? null,
+      fleetName,
+    }),
+    csvEmail: usersJsonEmail || input.csvEmail?.trim().toLowerCase() || fleetEmail || null,
+  };
+}
+
+/** Primary label for an offboarding dashboard row (never shows a bare UUID when Fleet name exists). */
+export function offboardingReviewPersonLabel(
+  user: Pick<OffboardingReviewPerson, "userId" | "matchedDisplayName" | "csvName">,
+): string {
+  const userId = user.userId?.trim() ?? "";
+  const matched = user.matchedDisplayName?.trim() ?? "";
+  const csvName = user.csvName?.trim() ?? "";
+
+  if (matched && (!userId || !offboardingDisplayNameLooksLikeUserId(matched, userId))) {
+    return matched;
+  }
+  if (csvName && (!userId || !offboardingDisplayNameLooksLikeUserId(csvName, userId))) {
+    return csvName;
+  }
+  if (matched) return matched;
+  if (csvName) return csvName;
+  return userId || "Unknown";
+}
+
+/** True when a dashboard row has a Fleet user id but is missing a usable name or email. */
+export function offboardingUserNeedsFleetProfileResolution(
+  user: OffboardingReviewPerson,
+): boolean {
+  const userId = user.userId?.trim();
+  if (!userId) return false;
+
+  const email = user.csvEmail?.trim().toLowerCase() ?? "";
+  const displayName = (user.matchedDisplayName ?? user.csvName ?? "").trim();
+  const hasEmail = email.length > 0;
+  const hasRealName =
+    displayName.length > 0 && !offboardingDisplayNameLooksLikeUserId(displayName, userId);
+
+  return !hasEmail || !hasRealName;
 }
 
 export function filterOffboardingReviewUsers(

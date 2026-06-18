@@ -69,6 +69,8 @@ next-env.d.ts
 /projects/**/.DS_Store
 /projects/**/.env*
 /projects/**/.fleet_cookie*
+/projects/supabase-mirror/
+/projects/slack-archives-refresh/
 /projects/.fleet-session.json
 /projects/.fleet-chrome-profile/
 /projects/.fleet-browser-profile/
@@ -86,6 +88,9 @@ next-env.d.ts
 /projects/**/snapshot.json
 /projects/**/added-users.json
 /projects/**/qa-added-users.json
+/projects/**/removed-users.json
+/projects/**/qa-removed-users.json
+/projects/**/applicants.json
 /projects/**/expert-task-stats.json
 /projects/**/user-statuses.json
 /projects/**/qa-user-statuses.json
@@ -94,9 +99,20 @@ next-env.d.ts
 /projects/**/qa-flagged-reviewers.csv
 /projects/**/results.json
 /projects/**/*-reports.json
+/projects/**/investigate-runs/
+/projects/**/fleet-profile-cache.json
+/projects/**/slack-engagement-analysis.json
+/projects/**/slack-analysis-engagement.json
+/projects/**/flagger-feedback-counts.json
 /projects/**/recent-tasks-feedback-analysis.json
 /projects/**/feedback-follow-through-context.json
 /projects/**/qa-feedback-conflicts-analysis.json
+/projects/**/detection-results.json
+/projects/**/interest-application-responses.json
+/projects/**/interest-application.csv
+/projects/**/shortlist-entries.json
+/projects/**/shortlist_AB.csv
+/projects/**/reports-batch/
 /projects/fleet-graded-assessments/*.json
 /projects/**/slackdump-archive/
 /projects/**/workflow-steps-by-task/
@@ -151,6 +167,9 @@ next-env.d.ts
 /users/**
 !/users/.gitkeep
 
+# Repo-root Slack user list exports (slackdump users JSON)
+/users-*.json
+
 # Feedback CSV exports contain PII; keep only `feedback/samples/` in git.
 /feedback/**/*.csv
 !/feedback/samples/
@@ -163,6 +182,15 @@ next-env.d.ts
 
 # Supabase/Fleet runtime API configs (contain live credentials)
 projects/**/fleet-api-config.json
+
+# Local operator guides (may contain org-specific notes; share out-of-band only)
+docs/*.local.md
+docs/**/*.local.md
+
+# Local handoff packages (share out-of-band; may contain copied secrets in config)
+packages/**/*.local/
+packages/**/*.local/**
+packages/**/*.local.zip
 
 # Sensitive internal tooling lists (contain real person names / investigation refs)
 tooling/purge-ext-fleet-history-paths*.txt

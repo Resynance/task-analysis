@@ -57,6 +57,7 @@ describe("offboarding recent tasks pdf", () => {
               envKey: "harbor",
               prompt: "Revised prompt",
               metadata: null,
+              resubmissionNotes: "Added the output format QA requested.",
             },
           ],
         },
@@ -68,6 +69,8 @@ describe("offboarding recent tasks pdf", () => {
     expect(html).toContain("First prompt");
     expect(html).toContain("Clarify step 3");
     expect(html).toContain("Revised prompt");
+    expect(html).toContain("Writer notes");
+    expect(html).toContain("Added the output format QA requested.");
     expect(html).toContain("QA feedback");
     expect(html).toContain("production");
   });

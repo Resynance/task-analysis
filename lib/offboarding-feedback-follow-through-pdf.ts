@@ -9,6 +9,7 @@ import {
   type FeedbackFollowThroughTaskContext,
   type OffboardingFeedbackFollowThroughReportContext,
 } from "@/lib/offboarding-feedback-follow-through-report-context";
+import { fleetDashboardTaskLinkHtml } from "@/lib/fleet-expert-profile-url";
 
 export type OffboardingFeedbackFollowThroughPdfInput = {
   generatedAtIso: string;
@@ -348,7 +349,7 @@ export function buildFeedbackFollowThroughAnalysisSectionHtml(
   <div class="analysis-task-header">
     <div class="analysis-task-title">
       <span class="analysis-task-index">Task ${taskIndex + 1}</span>
-      <p class="analysis-task-key">${escapeHtml(task.taskKey)}</p>
+      <p class="analysis-task-key">${fleetDashboardTaskLinkHtml(task.taskKey, task.taskKey, escapeHtml)}</p>
     </div>
     ${buildTaskMetaHtml(taskContext)}
   </div>

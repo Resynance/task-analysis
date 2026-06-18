@@ -16,10 +16,11 @@ import {
 import { loadPodSlackEngagement } from "@/lib/mentorship-slack-engagement";
 import { assertLlmConfigured, resolveLlmConfig } from "@/lib/llm-config";
 import {
-  buildEnrichedUserDisplayNames,
+  loadMentorshipNameByUserId,
+} from "@/lib/mentorship-fleet-display-names";
+import {
   getDisplayNameForUserKey,
 } from "@/lib/users-directory";
-import { loadUserDisplayNames } from "@/lib/users-lookup";
 
 function podHasCoachingActivity(
   metrics: ReturnType<typeof computePodMenteeMetricsFromBundle>,
@@ -51,10 +52,9 @@ export async function runPodCoachingInsightGeneration(
     throw new Error("Add at least one mentee before generating coaching insights.");
   }
 
-  const nameByUserId = await buildEnrichedUserDisplayNames(
-    prisma,
-    loadUserDisplayNames(),
-  );
+  const nameByUserId = await loadMentorshipNameByUserId(prisma, {
+    userKeys: pod.members.map((member) => member.userKey),
+  });
   const bundle = await loadPodMenteeActivityBundle(prisma, menteeKeys);
   const metrics = computePodMenteeMetricsFromBundle(bundle, nameByUserId);
   if (!podHasCoachingActivity(metrics)) {

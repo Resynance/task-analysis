@@ -32,6 +32,7 @@ export async function GET() {
       model,
       baseUrl,
       openrouterProvider,
+      openrouterProviderAllowFallbacks: cfg.openrouterProviderAllowFallbacks,
       configured,
       openrouterApiKeySource: cfg.openrouterApiKeySource,
       remoteApiKeySource: cfg.remoteApiKeySource,

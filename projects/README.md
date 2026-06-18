@@ -22,6 +22,7 @@ Deny rules live in:
 |------|-----|
 | `**/fleet-tasks/*.json` | Per-user Fleet task exports |
 | `**/added-users.json`, `**/qa-added-users.json` | Manually added roster entries (emails, names) |
+| `**/removed-users.json`, `**/qa-removed-users.json` | Users hidden from the dashboard (CSV exclusions) |
 | `**/user-statuses.json`, `**/qa-user-statuses.json` | Per-user workflow state |
 | `**/user-notes.json`, `**/qa-user-notes.json` | Reviewer notes |
 | `**/snapshot.json` | Senior review flags cache |

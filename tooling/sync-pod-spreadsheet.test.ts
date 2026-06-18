@@ -21,6 +21,19 @@ describe("sync-pod-spreadsheet", () => {
     expect(formatDateJoinedLabel("2026-03-19")).toBe("Mar 19, 2026");
   });
 
+  it("parses positional pod,name,email rows without a header", () => {
+    const csv = [
+      "1,,bsalata@ameritech.net",
+      "1,Kim DeMatteo,kdpd945@gmail.com",
+      "2,,bob@example.com",
+    ].join("\n");
+    const rows = parseSpreadsheetRows(csv);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.email === "bsalata@ameritech.net")?.podNumber).toBe(1);
+    expect(rows.find((r) => r.email === "kdpd945@gmail.com")?.name).toBe("Kim DeMatteo");
+    expect(rows.find((r) => r.email === "bob@example.com")?.podNumber).toBe(2);
+  });
+
   it("keeps pod number when merging duplicate emails", () => {
     const csv = [
       "Join Date,Pod Number,Name,Email",

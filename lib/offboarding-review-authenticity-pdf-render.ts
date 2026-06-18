@@ -18,6 +18,7 @@ import {
   TASK_LIFECYCLE_UNSET_QUERY,
   taskLifecycleFilterShortLabel,
 } from "@/lib/task-lifecycle-filter";
+import { fleetDashboardTaskLinkHtml } from "@/lib/fleet-expert-profile-url";
 
 type Risk = "low" | "medium" | "high";
 
@@ -293,7 +294,7 @@ function buildTaskHtml(
       <span class="pill ${riskClass(riskFromScore(reportScore))}">${escapeHtml(
         riskFromScore(reportScore),
       )}</span>
-      <code>${escapeHtml(task.id)}</code>
+      <code>${fleetDashboardTaskLinkHtml(task.id, task.id, escapeHtml)}</code>
       <span>AI score ${reportScore}</span>
       ${
         !options.pangramPrimary && task.pangram
@@ -370,6 +371,8 @@ export function buildOffboardingAuthenticityReportHtml(
   p { margin: 6pt 0; }
   ul { margin: 4pt 0 8pt 16pt; padding: 0; }
   code { background: #f4f4f5; border-radius: 3px; font-size: 9pt; padding: 1px 4px; }
+  a { color: #1d4ed8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .meta { color: #52525b; font-size: 9.5pt; margin-bottom: 14pt; }
   .rating-summary-section { margin-bottom: 16pt; }
   .rating-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; margin: 10pt 0 12pt; }

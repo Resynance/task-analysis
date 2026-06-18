@@ -10,6 +10,8 @@ const HUMAN_SUBTYPES = new Set([
 export type WeeklySlackMessageRow = {
   id: number;
   ts: number;
+  /** Raw Slack ts string when available (preserves fractional seconds). */
+  tsRaw?: string;
   userId: string;
   text: string;
   threadTs: string | null;

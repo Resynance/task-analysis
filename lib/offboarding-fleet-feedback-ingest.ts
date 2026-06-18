@@ -5,6 +5,7 @@ import {
   promptQualityRatingFromFeedbackData,
   rejectionReasonFromFeedbackData,
 } from "@/lib/fleet-recent-task-timeline";
+import { writerHelpfulFromFeedbackData } from "@/lib/feedback-writer-helpful";
 
 export type FleetFeedbackIngestStatus = "ingested" | "missing";
 
@@ -86,13 +87,14 @@ export function fleetProvidedFeedbackToPrismaExtra(
     is_positive: row.isPositive,
     is_admin: row.isAdmin,
     is_system: row.isSystem,
+    is_helpful: writerHelpfulFromFeedbackData(row.feedbackData),
     prompt_quality_rating:
       row.promptQualityRating ??
       promptQualityRatingFromFeedbackData(row.feedbackData),
     rejection_reason: rejectionReasonCodeFromFeedbackData(row.feedbackData),
     rejection_reason_label: rejectionReasonFromFeedbackData(row.feedbackData),
     import_project_key: projectKey,
-    import_env_key: "",
+    import_env_key: row.envKey?.trim() ?? "",
     import_source: "fleet-supabase",
     fleet_feedback_id: row.id,
     task_scenario_id: row.taskScenarioId,
@@ -114,6 +116,7 @@ export type FleetProvidedFeedbackImportRow = {
   createdByEmail: string | null;
   sourceCreated: Date | null;
   projectKey: string;
+  envKey: string | null;
   extra: Prisma.InputJsonValue;
 };
 
@@ -144,6 +147,7 @@ export function fleetProvidedFeedbackToImportRow(
     createdByEmail: meta.email,
     sourceCreated,
     projectKey,
+    envKey: row.envKey?.trim() || null,
     extra: fleetProvidedFeedbackToPrismaExtra(row, projectKey),
   };
 }
@@ -191,7 +195,7 @@ export async function upsertFleetProvidedFeedbackImportRows(
 
     await prisma.$executeRaw`
       UPDATE "Feedback"
-      SET "projectKey" = ${row.projectKey}, "envKey" = ${""}
+      SET "projectKey" = ${row.projectKey}, "envKey" = ${row.envKey ?? ""}
       WHERE "sourceFeedbackId" = ${row.sourceFeedbackId}
     `;
     synced += 1;

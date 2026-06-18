@@ -14,6 +14,17 @@ const requestSchema = z.object({
   email: z.string().trim().email().nullable().optional(),
   displayName: z.string().trim().min(1).nullable().optional(),
   flagReason: z.string().trim().min(1).nullable().optional(),
+  flaggedBy: z.string().trim().min(1).nullable().optional(),
+  reviewerNotes: z.string().trim().min(1).nullable().optional(),
+  seniorFlagDetails: z
+    .array(
+      z.object({
+        reason: z.string().trim().min(1),
+        flaggedBy: z.string().trim().min(1),
+        reviewerNote: z.string().trim().min(1).nullable().optional(),
+      }),
+    )
+    .optional(),
   flaggedTaskIds: z.array(z.string().trim().min(1)).optional(),
   relevantTaskIds: z.array(z.string().trim().min(1)).optional(),
 });
@@ -25,6 +36,9 @@ async function handleCombinedReportsRequest(input: z.infer<typeof requestSchema>
     email: input.email ?? null,
     displayName: input.displayName ?? null,
     flagReason: input.flagReason ?? null,
+    flaggedBy: input.flaggedBy ?? null,
+    reviewerNotes: input.reviewerNotes ?? null,
+    seniorFlagDetails: input.seniorFlagDetails ?? [],
     flaggedTaskIds: input.flaggedTaskIds ?? [],
     relevantTaskIds: input.relevantTaskIds ?? input.flaggedTaskIds ?? [],
     cookie,

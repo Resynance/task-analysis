@@ -3,8 +3,11 @@ import {
   composeSlackUserLabel,
   extractSlackMentionLabelsFromText,
   extractSlackUserIdFromReference,
+  extractSlackUserIdsFromText,
   formatSlackMemberLabel,
   loadSlackUserDisplayNamesEnriched,
+  lookupSlackUserLabelsForSlackUsers,
+  replaceSlackUserMentionsInText,
   resolveSlackUserReference,
   slackLabelIsUnresolvedId,
 } from "@/lib/mentorship-slack-users";
@@ -53,12 +56,66 @@ describe("mentorship-slack-users", () => {
     expect(map.get("U123ABC")).toBe("Ada Lovelace");
   });
 
+  it("extracts bare and labeled Slack mention ids from text", () => {
+    expect(
+      extractSlackUserIdsFromText(
+        "<@U0A1MP150BG> <@U0A4DNF4FBN|Sam Lead> Can one of you check",
+      ),
+    ).toEqual(["U0A1MP150BG", "U0A4DNF4FBN"]);
+  });
+
+  it("looks up usernames for Slack ids from S_USER", () => {
+    const db = {
+      prepare(sql: string) {
+        if (!sql.includes("WHERE u.ID IN")) {
+          throw new Error(`Unexpected SQL: ${sql.slice(0, 40)}`);
+        }
+        return {
+          all: () => [
+            {
+              user_id: "U0A1MP150BG",
+              username: "alex.mentor",
+              real_name: null,
+              display_name: null,
+              profile_name: null,
+            },
+          ],
+        };
+      },
+    };
+
+    const map = lookupSlackUserLabelsForSlackUsers(
+      db as unknown as Parameters<typeof lookupSlackUserLabelsForSlackUsers>[0],
+      ["U0A1MP150BG"],
+    );
+    expect(map.get("U0A1MP150BG")).toBe("@alex.mentor");
+  });
+
   it("resolves raw ids and mention tokens", () => {
     const names = new Map([["U123ABC", "Ada Lovelace (@ada)"]]);
     expect(resolveSlackUserReference("U123ABC", names)).toBe("Ada Lovelace (@ada)");
     expect(resolveSlackUserReference("<@U123ABC|Ada Lovelace>", names)).toBe(
       "Ada Lovelace",
     );
+  });
+
+  it("replaces every mention token in free-form Slack text", () => {
+    const names = new Map([
+      ["U0A1MP150BG", "Alex Mentor (@alex)"],
+      ["U0A4DNF4FBN", "Sam Lead (@sam)"],
+    ]);
+    expect(
+      replaceSlackUserMentionsInText(
+        "<@U0A1MP150BG> <@U0A4DNF4FBN> Can one of you check on how many hours",
+        names,
+      ),
+    ).toBe("Alex Mentor (@alex) Sam Lead (@sam) Can one of you check on how many hours");
+    expect(
+      resolveSlackUserReference(
+        "<@U0A1MP150BG> <@U0A4DNF4FBN> Can one of you check on how many hours",
+        names,
+      ),
+    ).toBe("Alex Mentor (@alex) Sam Lead (@sam) Can one of you check on how many hours");
   });
 
   it("composeSlackUserLabel includes username when distinct", () => {
@@ -122,7 +179,7 @@ describe("loadSlackUserDisplayNamesEnriched", () => {
             ],
           };
         }
-        if (sql.includes("profile.email")) {
+        if (sql.includes("profile.email") || sql.includes("WHERE u.ID IN")) {
           return { all: () => [] };
         }
         throw new Error(`Unexpected SQL: ${sql.slice(0, 40)}`);

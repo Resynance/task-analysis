@@ -9,11 +9,13 @@ import {
   type MentorshipFleetSyncTarget,
 } from "@/lib/mentorship-pod-fleet-sync";
 import {
-  buildEnrichedUserDisplayNames,
+  loadMentorshipNameByUserId,
+} from "@/lib/mentorship-fleet-display-names";
+import {
   buildUserDirectory,
   getDisplayNameForUserKey,
 } from "@/lib/users-directory";
-import { loadUserDisplayNames, loadUserLookupProfiles } from "@/lib/users-lookup";
+import { loadUserLookupProfiles } from "@/lib/users-lookup";
 
 export async function loadMentorshipProgramFleetSyncTargets(
   prisma: PrismaClient,
@@ -29,10 +31,8 @@ export async function loadMentorshipProgramFleetSyncTargets(
 
   if (pods.length === 0) return [];
 
-  const nameByUserId = await buildEnrichedUserDisplayNames(
-    prisma,
-    loadUserDisplayNames(),
-  );
+  const memberKeys = pods.flatMap((pod) => pod.members.map((member) => member.userKey));
+  const nameByUserId = await loadMentorshipNameByUserId(prisma, { userKeys: memberKeys });
   const directory = await buildUserDirectory(prisma, nameByUserId);
   const profiles = loadUserLookupProfiles();
   const lookup = buildPodMemberJoinLookup({ directory, profiles });

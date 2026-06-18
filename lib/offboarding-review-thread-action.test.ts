@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   actionReadyAtFromThreadCreated,
   isOffboardingActionReady24h,
+  shouldPromoteOffboardingStatusToThreadCreated,
   slackThreadTsToIso,
   threadCreatedAtFromSlackSnapshot,
 } from "@/lib/offboarding-review-thread-action";
 import type { OffboardingReviewSlackThreadSnapshot } from "@/lib/offboarding-review-shared";
+import { emptyOffboardingSlackReactionFlagSummary } from "@/lib/offboarding-review-slack-reaction-flags";
 
 function slackFound(
   overrides: Partial<OffboardingReviewSlackThreadSnapshot> = {},
@@ -18,6 +20,7 @@ function slackFound(
     previewText: "Offboarding thread",
     matchCount: 1,
     checkedAtIso: "2026-05-01T12:00:00.000Z",
+    reactionFlags: emptyOffboardingSlackReactionFlagSummary(),
     error: null,
     ...overrides,
   };
@@ -94,5 +97,23 @@ describe("offboarding thread action readiness", () => {
         }),
       ).toBe(false);
     }
+  });
+
+  it("promotes only pending users with a found Slack thread", () => {
+    expect(
+      shouldPromoteOffboardingStatusToThreadCreated("pending", slackFound()),
+    ).toBe(true);
+    expect(
+      shouldPromoteOffboardingStatusToThreadCreated(
+        "pending",
+        slackFound({ status: "not_found" }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldPromoteOffboardingStatusToThreadCreated("thread_created", slackFound()),
+    ).toBe(false);
+    expect(
+      shouldPromoteOffboardingStatusToThreadCreated("monitoring", slackFound()),
+    ).toBe(false);
   });
 });

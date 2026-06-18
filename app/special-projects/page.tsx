@@ -79,6 +79,28 @@ export default function SpecialProjectsHomePage() {
         </Link>
 
         <Link
+          href="/special-projects/ai-detection"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">AI detection</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Review production tasks from the past 7 days in a selected project and environment
+            for potential AI-generated prompt text using LLM analysis.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/task-user-story-alignment"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Task vs user story alignment</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Compare production task prompts to their user-story scenarios and flag tasks that do
+            not align.
+          </p>
+        </Link>
+
+        <Link
           href="/special-projects/graded-assessments"
           className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
         >
@@ -101,6 +123,17 @@ export default function SpecialProjectsHomePage() {
         </Link>
 
         <Link
+          href="/special-projects/discarded-task-writers"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-rose-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Discarded task writers</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Writers with 2+ discarded tasks in the past 7 days for a selected project, across all
+            environments.
+          </p>
+        </Link>
+
+        <Link
           href="/special-projects/writer-quality-analysis"
           className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-amber-700/70"
         >
@@ -110,6 +143,28 @@ export default function SpecialProjectsHomePage() {
           <p className="mt-2 text-sm text-zinc-400">
             Flagged writers from #writer-quality-alerts (past 7 days) with their imported tasks
             from the same window.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/core-team-applications"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-emerald-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Core team applications</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Review applicants for the core team — add by name or email, then pull Fleet task and
+            feedback counts before deeper analysis.
+          </p>
+        </Link>
+
+        <Link
+          href="/special-projects/core-team-applications/slack-analysis"
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 transition hover:border-emerald-700/70"
+        >
+          <h2 className="text-lg font-semibold text-zinc-100">Core team Slack analysis</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            Rank Slack activity across designer channels using the same archive as core team
+            applications — message and response totals per user.
           </p>
         </Link>
 

@@ -9,7 +9,10 @@ import {
 } from "@/lib/lmstudio-context";
 import { assertAsciiHttpHeaderValue } from "@/lib/llm-api-key";
 import { recordOpenRouterAuditLog } from "@/lib/openrouter-audit-log";
-import { buildOpenRouterProviderRouting } from "@/lib/openrouter-routing";
+import {
+  buildOpenRouterProviderRouting,
+  isOpenRouterProviderRoutingRetryableError,
+} from "@/lib/openrouter-routing";
 
 type OpenRouterChatCompletionParams =
   OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
@@ -181,6 +184,36 @@ async function lmStudioChatCompletion(
   }
 }
 
+async function openRouterChatCompletionCreateAudited(
+  cfg: ResolvedLlmConfig,
+  auditSource: string,
+  params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
+): Promise<OpenAI.Chat.ChatCompletion> {
+  const client = createLlmClient(cfg);
+  const routedParams = withOpenRouterProviderRouting(cfg, params);
+  const usedProviderRouting = routedParams !== params;
+
+  const attempts: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming[] =
+    usedProviderRouting ? [routedParams, params] : [params];
+
+  let lastError: unknown;
+  for (const [index, attemptParams] of attempts.entries()) {
+    try {
+      const completion = await client.chat.completions.create(attemptParams);
+      await recordOpenRouterAuditLog({ source: auditSource, completion });
+      return completion;
+    } catch (error) {
+      lastError = error;
+      const hasAnotherAttempt = index < attempts.length - 1;
+      if (!hasAnotherAttempt || !isOpenRouterProviderRoutingRetryableError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 /**
  * Non-streaming chat completion. When the active provider is **OpenRouter**, writes one audit row
  * (tokens + `usage.cost` when the API returns it). LM Studio calls are not logged.
@@ -190,16 +223,11 @@ export async function chatCompletionCreateAudited(
   auditSource: string,
   params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
 ): Promise<OpenAI.Chat.ChatCompletion> {
-  const completion =
-    cfg.provider === "lmstudio"
-      ? await lmStudioChatCompletion(cfg, auditSource, params)
-      : cfg.provider === "openrouter"
-        ? await createLlmClient(cfg).chat.completions.create(
-            withOpenRouterProviderRouting(cfg, params),
-          )
-        : await createLlmClient(cfg).chat.completions.create(params);
-  if (cfg.provider === "openrouter") {
-    await recordOpenRouterAuditLog({ source: auditSource, completion });
+  if (cfg.provider === "lmstudio") {
+    return lmStudioChatCompletion(cfg, auditSource, params);
   }
-  return completion;
+  if (cfg.provider === "openrouter") {
+    return openRouterChatCompletionCreateAudited(cfg, auditSource, params);
+  }
+  return createLlmClient(cfg).chat.completions.create(params);
 }

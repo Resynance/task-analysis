@@ -60,6 +60,29 @@ describe("writer-quality-analysis-parse", () => {
     expect(flags[0]?.events[0]?.nameHints).toContain("Henry Gardiner");
   });
 
+  it("extracts flagged writers from alerts that only mention Slack user ids", () => {
+    const flags = parseFlaggedWritersFromChannelMessages(
+      [
+        msg(
+          1,
+          sinceSec + 100,
+          "<@U0A1MP150BG> <@U0A4DNF4FBN> Can one of you check on how many hours they worked?",
+        ),
+      ],
+      { sinceSec },
+    );
+
+    expect(flags).toHaveLength(2);
+    expect(flags.map((flag) => flag.slackUserId)).toEqual([
+      "U0A1MP150BG",
+      "U0A4DNF4FBN",
+    ]);
+    expect(flags[0]?.events[0]?.slackUserIds).toEqual([
+      "U0A1MP150BG",
+      "U0A4DNF4FBN",
+    ]);
+  });
+
   it("merges multiple alerts for the same email", () => {
     const flags = parseFlaggedWritersFromChannelMessages(
       [

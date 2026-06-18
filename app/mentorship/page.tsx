@@ -3,10 +3,15 @@ import { MentorshipCrossPodPanel } from "@/components/mentorship-cross-pod-panel
 import { MentorshipDeletePodButton } from "@/components/mentorship-delete-pod-button";
 import { MentorshipFleetDataSyncPanel } from "@/components/mentorship-fleet-data-sync-panel";
 import { MentorshipNewPodModal } from "@/components/mentorship-new-pod-modal";
+import { MentorshipResolveFleetProfilesButton } from "@/components/mentorship-resolve-fleet-profiles-button";
 import { MentorshipSlackRefreshButton } from "@/components/mentorship-slack-refresh-button";
 import { MentorshipSlackRefreshPanel } from "@/components/mentorship-slack-refresh-panel";
 import { loadCrossPodAnalysisSavedPayload } from "@/lib/mentorship-cross-pod-load";
 import { loadMentorshipProgramFleetSyncTargets } from "@/lib/mentorship-program-fleet-sync-load";
+import {
+  loadAllMentorshipMemberUserKeys,
+  mentorshipDisplayNamePreviewWithoutFleetResolve,
+} from "@/lib/mentorship-fleet-display-names";
 import { prisma } from "@/lib/prisma";
 import type { Metadata } from "next";
 
@@ -27,7 +32,8 @@ export default async function MentorshipPage({
       ? sp.crossPodError.trim()
       : null;
 
-  const [pods, crossPodRow, programFleetSyncTargets] = await Promise.all([
+  const [pods, crossPodRow, programFleetSyncTargets, memberUserKeys] =
+    await Promise.all([
     prisma.mentorshipPod.findMany({
       orderBy: { updatedAt: "desc" },
       include: {
@@ -38,7 +44,11 @@ export default async function MentorshipPage({
       where: { id: "latest" },
     }),
     loadMentorshipProgramFleetSyncTargets(prisma),
+    loadAllMentorshipMemberUserKeys(prisma),
   ]);
+
+  const { needingResolutionCount } =
+    await mentorshipDisplayNamePreviewWithoutFleetResolve(prisma, memberUserKeys);
 
   const crossPodPayload = crossPodRow
     ? loadCrossPodAnalysisSavedPayload(crossPodRow.reportJson)
@@ -61,6 +71,9 @@ export default async function MentorshipPage({
         </div>
         <div className="shrink-0 pt-1">
           <div className="flex items-center gap-2">
+            <MentorshipResolveFleetProfilesButton
+              needingResolutionCount={needingResolutionCount}
+            />
             <a
               href="/api/mentorship/pods/summaries-zip"
               className="inline-flex items-center rounded-lg border border-zinc-700 bg-zinc-900/50 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-800/70"

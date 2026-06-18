@@ -29,6 +29,20 @@ const AREAS = [
     description:
       "Load prompt JSON exports and feedback CSV files from disk into local libraries.",
   },
+  {
+    href: "/configuration/mentorship",
+    eyebrow: "Coaching",
+    title: "Mentorship",
+    description:
+      "Optional Fleet profile lookups so pod members with id-only keys show real names.",
+  },
+  {
+    href: "/configuration/project-mass-import",
+    eyebrow: "Data",
+    title: "Project mass import",
+    description:
+      "Import tasks, user stories, and QA feedback for a selected project (all environments) and date window from disk and Fleet.",
+  },
 ] as const;
 
 export default function ConfigurationPage() {

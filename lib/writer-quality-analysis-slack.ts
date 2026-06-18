@@ -7,7 +7,11 @@ import {
   type ParsedFlaggedIdentity,
 } from "@/lib/writer-quality-analysis-parse";
 import { WRITER_QUALITY_ALERTS_CHANNEL_NAME } from "@/lib/writer-quality-analysis-channel";
-import { loadSlackUserDisplayNames } from "@/lib/mentorship-slack-users";
+import { lookupEmailsForSlackUsers } from "@/lib/mentorship-slack-engagement";
+import {
+  loadSlackUserDisplayNamesEnriched,
+  slackLabelIsUnresolvedId,
+} from "@/lib/mentorship-slack-users";
 import { queryWriterQualityAlertChannelMessages } from "@/lib/writer-quality-analysis-messages";
 import {
   openWriterQualityAnalysisDb,
@@ -39,6 +43,8 @@ export type WriterQualitySlackLoadResult =
 function resolveProfile(
   parsed: ParsedFlaggedIdentity,
   profiles: UserLookupProfile[],
+  slackLabels: Map<string, string>,
+  slackEmails: Map<string, string>,
 ): {
   displayLabel: string;
   email: string | null;
@@ -115,6 +121,42 @@ function resolveProfile(
     };
   }
 
+  if (parsed.slackUserId) {
+    const slackId = parsed.slackUserId.trim().toUpperCase();
+    const slackEmail = slackEmails.get(slackId) ?? null;
+    if (slackEmail) {
+      const byEmail = profiles.find(
+        (p) => p.email?.toLowerCase() === slackEmail.toLowerCase(),
+      );
+      if (byEmail) {
+        const userKey = `id:${byEmail.id.toLowerCase()}`;
+        return {
+          displayLabel: byEmail.fullName,
+          email: byEmail.email,
+          userId: byEmail.id,
+          userKey,
+          encodedUserKey: encodeUserKeyForPath(userKey),
+          matchedInUsersJson: true,
+        };
+      }
+    }
+
+    const slackLabel = slackLabels.get(slackId);
+    const displayLabel =
+      slackLabel && !slackLabelIsUnresolvedId(slackLabel, slackId)
+        ? slackLabel
+        : slackId;
+    const userKey = `slack:${slackId}`;
+    return {
+      displayLabel,
+      email: slackEmail,
+      userId: null,
+      userKey,
+      encodedUserKey: encodeUserKeyForPath(userKey),
+      matchedInUsersJson: false,
+    };
+  }
+
   return {
     displayLabel: "Unknown",
     email: null,
@@ -129,10 +171,14 @@ function parsedFlagToWriter(
   flag: ParsedFlaggedIdentity,
   profiles: UserLookupProfile[],
   slackLabels: Map<string, string>,
+  slackEmails: Map<string, string>,
 ): WriterQualityFlaggedWriter {
-  const resolved = resolveProfile(flag, profiles);
+  const resolved = resolveProfile(flag, profiles, slackLabels, slackEmails);
   const slackMentions = flag.slackUserIds
-    .map((id) => slackLabels.get(id) ?? id)
+    .map((id) => {
+      const label = slackLabels.get(id);
+      return label && !slackLabelIsUnresolvedId(label, id) ? label : id;
+    })
     .filter(Boolean);
 
   return {
@@ -193,7 +239,7 @@ export async function loadWriterQualitySlackFlaggedWriters(options?: {
       };
     }
 
-    const slackLabels = loadSlackUserDisplayNames(db);
+    const slackLabels = loadSlackUserDisplayNamesEnriched(db, channel.channelId);
     const messages = queryWriterQualityAlertChannelMessages(
       db,
       channel.channelId,
@@ -208,11 +254,15 @@ export async function loadWriterQualitySlackFlaggedWriters(options?: {
     });
 
     const profiles = loadUserLookupProfiles();
+    const slackIds = [
+      ...new Set(parsedFlags.flatMap((flag) => flag.slackUserIds)),
+    ];
+    const slackEmails = lookupEmailsForSlackUsers(db, slackIds);
     const flaggedWriters: WriterQualityFlaggedWriter[] = [];
     let unmatchedFlagCount = 0;
 
     for (const flag of parsedFlags) {
-      const writer = parsedFlagToWriter(flag, profiles, slackLabels);
+      const writer = parsedFlagToWriter(flag, profiles, slackLabels, slackEmails);
       if (!writer.matchedInUsersJson && !writer.userId) {
         unmatchedFlagCount += 1;
       }

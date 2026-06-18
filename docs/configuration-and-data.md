@@ -64,6 +64,8 @@ Manage rubric text in the Configuration area (`/configuration/guidelines`, imple
 
 **UI:** `/configuration/ingest-data` (`app/configuration/ingest-data/page.tsx`).
 
+**Project mass import:** `/configuration/project-mass-import` (`app/configuration/project-mass-import/page.tsx`) — import tasks, **user stories**, and QA feedback for a single prompt **project** (all evaluation environments) within a rolling **7 / 14 / 30 day** window. Disk import filters prompt exports and every `feedback/<project>/<env>.csv` for that project by `created_at`. Fleet import discovers authors from recent tasks in that project, then bulk-ingests missing tasks and feedback across environments. A follow-up pass stores `extra.user_story` on each task from Fleet scenario embeds, CSV/JSON `user_story` columns, `scenarios/<env>.json`, or Fleet lookup by task id (`lib/configuration-project-mass-import.ts`, `lib/project-mass-import-user-stories.ts`, API `app/api/configuration/project-mass-import/route.ts`). Requires `npm run fleet:login` when Fleet import is enabled.
+
 **API:** `app/api/prompts/ingest/route.ts` and related import paths; parsers in `lib/dataset/import-prompts-json.ts`, `lib/dataset/import-feedback-csv.ts`, `lib/dataset/prompts-json.ts`, `lib/dataset/prompts-csv.ts`, `lib/dataset/feedback-csv.ts`, `lib/dataset/csv-rfc4180.ts`.
 
 Imports populate `sourceId`, `sourceKey`, `projectKey`, `envKey`, and structured `extra` used across filters and flags.

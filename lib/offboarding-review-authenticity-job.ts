@@ -1,17 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { analyzeOffboardingAuthenticityExtended } from "@/lib/offboarding-review-pangram-authenticity";
-import { summarizeOffboardingAuthenticity } from "@/lib/offboarding-review-authenticity-summary";
-import {
-  buildAuthenticityPdfInputFromPangramAnalysis,
-  OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE,
-  saveOffboardingAuthenticityPdfReport,
-} from "@/lib/offboarding-review-authenticity-pdf";
-import { resolveOffboardingReportRelevantTaskIds } from "@/lib/offboarding-review-report-task-ids";
-import { OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS } from "@/lib/offboarding-review-shared";
-import {
-  offboardingSnapshotKey,
-  upsertOffboardingResultSnapshot,
-} from "@/lib/offboarding-review";
+import { runOffboardingAuthenticityReport } from "@/lib/offboarding-review-authenticity-run";
+import { offboardingSnapshotKey } from "@/lib/offboarding-review";
 
 type JobStatus = "idle" | "running" | "succeeded" | "failed";
 
@@ -80,71 +69,10 @@ export function startOffboardingAuthenticityJob(
   state().byKey[key] = job;
 
   void (async () => {
-    try {
-      const relevantTaskIds = await resolveOffboardingReportRelevantTaskIds(prisma, {
-        userId: input.userId,
-        email: input.email,
-        relevantTaskIds: input.relevantTaskIds,
-      });
-      const analysis = await analyzeOffboardingAuthenticityExtended(prisma, {
-        userId: input.userId,
-        cookie: input.cookie,
-        maxTasks: OFFBOARDING_AUTHENTICITY_EXTENDED_MAX_TASKS,
-        relevantTaskIds,
-      });
-      const checkedAtIso = new Date().toISOString();
-      const summary = summarizeOffboardingAuthenticity(
-        analysis.tasks,
-        OFFBOARDING_AUTHENTICITY_HIGH_PROBABILITY_SCORE,
-        analysis.llmSummary,
-      );
-      const error = analysis.llmError ?? analysis.loadError;
-
-      if (analysis.tasks.length > 0) {
-        await saveOffboardingAuthenticityPdfReport(
-          { userId: input.userId, email: input.email },
-          buildAuthenticityPdfInputFromPangramAnalysis(analysis, checkedAtIso, "extended"),
-        );
-      }
-
-      await upsertOffboardingResultSnapshot(
-        { userId: input.userId, email: input.email },
-        (previous) => ({
-          ...previous,
-          authenticity: {
-            status: error ? "failed" : "completed",
-            checkedAtIso,
-            taskCount: summary.total,
-            highRiskCount: summary.highRiskCount,
-            maxAiScore: summary.maxAiScore,
-            error,
-          },
-        }),
-      );
-      job.status = error ? "failed" : "succeeded";
-      job.error = error;
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to run offboarding authenticity report";
-      await upsertOffboardingResultSnapshot(
-        { userId: input.userId, email: input.email },
-        (previous) => ({
-          ...previous,
-          authenticity: {
-            ...previous.authenticity,
-            status: "failed",
-            checkedAtIso: new Date().toISOString(),
-            error: message,
-          },
-        }),
-      );
-      job.status = "failed";
-      job.error = message;
-    } finally {
-      job.finishedAtIso = new Date().toISOString();
-    }
+    const result = await runOffboardingAuthenticityReport(prisma, input);
+    job.status = result.error ? "failed" : "succeeded";
+    job.error = result.error;
+    job.finishedAtIso = new Date().toISOString();
   })();
 
   return job;

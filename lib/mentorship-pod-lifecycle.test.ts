@@ -28,6 +28,7 @@ function prompt(extra: Record<string, string>): PromptLibraryMetaRow {
     sourceId: null,
     taskModality: null,
     sourceCreated: null,
+    versionNo: null,
   };
 }
 

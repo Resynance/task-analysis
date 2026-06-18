@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { PrismaClient } from "@/generated/prisma/client";
+import type { OffboardingReviewSeniorFlagDetail } from "@/lib/offboarding-review-senior-flag-notes";
 import {
   buildOffboardingCombinedReportsHtml,
   offboardingReportEntryLabel,
@@ -50,6 +51,9 @@ export async function buildOffboardingUserCombinedReports(
       email: input.email,
       displayName,
       flagReason: input.flagReason ?? null,
+      flaggedBy: input.flaggedBy ?? null,
+      reviewerNotes: input.reviewerNotes ?? null,
+      seniorFlagDetails: input.seniorFlagDetails ?? [],
       flaggedTaskIds: input.flaggedTaskIds ?? [],
       sections,
     }),

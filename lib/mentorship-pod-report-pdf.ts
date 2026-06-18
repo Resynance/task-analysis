@@ -421,7 +421,6 @@ function slackEngagementSectionHtml(
         ${slackStatCardHtml("Mentor reply rate · 7d", formatSlackPercent(reply7?.replyRatePercent ?? null), reply7Detail)}
         ${slackStatCardHtml("Mentor reply rate · 30d", formatSlackPercent(reply30?.replyRatePercent ?? null), reply30Detail)}
       </div>
-      <p class="slack-footnote">Active % uses pod members matched via CSV + Slack emails when possible; otherwise the full channel roster. Mentor reply rate counts multi-message threads started in the window by non-mentors with a later reply from a mentor (Slack intro, pod mentor role, or MENTORSHIP_EXTRA_MENTOR_SLACK_IDS). Standalone posts with no replies are excluded.</p>
     </section>`;
 }
 
@@ -632,12 +631,6 @@ const PRINT_STYLES = `
     grid-template-columns: 1fr 1fr;
     gap: 12px;
     margin: 12px 0 8px;
-  }
-  .slack-footnote {
-    font-size: 8.5pt;
-    color: #6b7280;
-    margin: 0;
-    line-height: 1.4;
   }
   .bar-chart { margin: 0; }
   .bar-chart svg { width: 100%; height: auto; display: block; }

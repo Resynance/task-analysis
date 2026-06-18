@@ -93,6 +93,12 @@ function csvRecordToTaskRow(
   const createdByEmail =
     pickTrimmed(obj, "created_by_email", "author_email", "creator_email") ||
     undefined;
+  const userStory = pickTrimmed(obj, "user_story", "user story") || undefined;
+  const scenarioTitle =
+    pickTrimmed(obj, "scenario_title", "scenario title") || undefined;
+  const taskScenarioId = parseOptionalNumber(
+    obj.task_scenario_id ?? obj.task_scenario,
+  );
 
   const built: TaskRow = {
     id,
@@ -108,6 +114,9 @@ function csvRecordToTaskRow(
     team_id: pickTrimmed(obj, "team_id") || undefined,
     task_project_target_id:
       pickTrimmed(obj, "task_project_target_id") || undefined,
+    ...(scenarioTitle ? { scenario_title: scenarioTitle } : {}),
+    ...(userStory ? { user_story: userStory } : {}),
+    ...(taskScenarioId !== undefined ? { task_scenario_id: taskScenarioId } : {}),
     eval_task_versions: {
       id: evalId,
       prompt: promptText,

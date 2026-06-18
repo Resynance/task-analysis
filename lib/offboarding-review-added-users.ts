@@ -5,6 +5,7 @@ import {
   getOffboardingReviewAddedUsersAbsolutePath,
   type OffboardingReviewRoster,
 } from "@/lib/offboarding-review-roster";
+import { removeOffboardingReviewRemovedUser } from "@/lib/offboarding-review-removed-users";
 
 export type OffboardingReviewAddedUserEntry = {
   userId: string;
@@ -137,5 +138,30 @@ export async function appendOffboardingReviewAddedUser(
   const outPath = getOffboardingReviewAddedUsersAbsolutePath(roster);
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  await removeOffboardingReviewRemovedUser({ userId, email: normalizedEmail }, roster);
   return existingIndex >= 0 ? file.entries[existingIndex]! : nextEntry;
+}
+
+export async function removeOffboardingReviewAddedUser(
+  input: { userId?: string | null; email?: string | null },
+  roster: OffboardingReviewRoster = "task_writers",
+): Promise<boolean> {
+  const userId = input.userId?.trim().toLowerCase();
+  const email = input.email?.trim().toLowerCase();
+  if (!userId && !email) return false;
+
+  const file = readAddedUsersFile(roster);
+  const nextEntries = file.entries.filter((row) => {
+    if (userId && row.userId.toLowerCase() === userId) return false;
+    if (email && row.email?.toLowerCase() === email) return false;
+    return true;
+  });
+  if (nextEntries.length === file.entries.length) return false;
+
+  file.entries = nextEntries;
+  file.updatedAtIso = new Date().toISOString();
+  const outPath = getOffboardingReviewAddedUsersAbsolutePath(roster);
+  await mkdir(path.dirname(outPath), { recursive: true });
+  await writeFile(outPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  return true;
 }

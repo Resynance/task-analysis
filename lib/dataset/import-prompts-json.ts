@@ -11,6 +11,11 @@ import {
   resolvePromptsJsonPath,
   type TaskRow,
 } from "@/lib/dataset/prompts-json";
+import { envMatchesFilter, type EnvFilter } from "@/lib/task-environment";
+import {
+  projectMatchesFilter,
+  type ProjectFilter,
+} from "@/lib/task-project";
 import { syncUsersFromPromptImportRows } from "@/lib/users-json-sync";
 
 const DATASET_GUIDELINE_NAME = DATASET_IMPORTED_TASKS_GUIDELINE_NAME;
@@ -180,6 +185,91 @@ function mergeRowsDedupeById(
  * folder), merges rows, dedupes by task `id` (first occurrence wins), then upserts into
  * `Prompt` by `sourceId`.
  */
+function taskRowMatchesEnv(row: TaskRow, envFilter: EnvFilter): boolean {
+  return envMatchesFilter(row.eval_task_versions?.env_key, envFilter);
+}
+
+function taskRowMatchesCreatedSince(row: TaskRow, createdSince: Date): boolean {
+  const created = row.created_at?.trim();
+  if (!created) return false;
+  const ms = Date.parse(created);
+  return Number.isFinite(ms) && ms >= createdSince.getTime();
+}
+
+async function ingestMergedPromptRows(
+  prisma: PrismaClient,
+  input: {
+    filePaths: string[];
+    rows: TaskRowWithProject[];
+    duplicatesDropped: number;
+    skippedFiles: SkippedPromptImportFile[];
+    envFilter?: EnvFilter;
+    projectFilter?: ProjectFilter;
+    createdSince?: Date;
+  },
+): Promise<ImportPromptsResult> {
+  const envFilter = input.envFilter;
+  const projectFilter = input.projectFilter;
+  const createdSince = input.createdSince;
+  let rows = input.rows;
+  if (envFilter && envFilter !== "all") {
+    rows = rows.filter(({ row }) => taskRowMatchesEnv(row, envFilter));
+  }
+  if (projectFilter && projectFilter !== "all") {
+    rows = rows.filter(({ projectKey }) =>
+      projectMatchesFilter({ projectKey }, projectFilter),
+    );
+  }
+  if (createdSince) {
+    rows = rows.filter(({ row }) => taskRowMatchesCreatedSince(row, createdSince));
+  }
+
+  const guidelineId = await getOrCreateDatasetGuideline(prisma);
+  const { synced, skipped } = await upsertTaskRows(prisma, rows, guidelineId);
+  const userSync = syncUsersFromPromptImportRows(rows);
+
+  const fileList =
+    input.filePaths.length <= 3
+      ? input.filePaths.map((p) => p.split(/[/\\]/).slice(-2).join("/")).join(", ")
+      : `${input.filePaths.length} files`;
+
+  let message = `Synced ${synced} prompt(s) from ${fileList}`;
+  if (envFilter && envFilter !== "all") {
+    message += " for the selected environment";
+  }
+  if (projectFilter && projectFilter !== "all") {
+    message += " for the selected project (all environments)";
+  }
+  if (createdSince) {
+    message += ` created on or after ${createdSince.toISOString()}`;
+  }
+  if (skipped > 0) message += ` (${skipped} skipped with empty prompt text)`;
+  if (input.duplicatesDropped > 0) {
+    message += `. Dropped ${input.duplicatesDropped} duplicate id(s) across files.`;
+  }
+  if (input.skippedFiles.length > 0) {
+    const names = input.skippedFiles.map((s) => path.basename(s.filePath)).join(", ");
+    message += `. Skipped ${input.skippedFiles.length} non-task file(s): ${names}.`;
+  }
+  if (userSync.added > 0 || userSync.updated > 0) {
+    message += `. Users: ${userSync.added} added, ${userSync.updated} updated in users/users.json (${userSync.total} total).`;
+  } else if (userSync.candidatesSeen > 0) {
+    message += `. Users: all ${userSync.candidatesSeen} author(s) already in users/users.json.`;
+  }
+
+  return {
+    filePath: input.filePaths[0] ?? null,
+    filePaths: input.filePaths,
+    synced,
+    skipped,
+    duplicatesDropped: input.duplicatesDropped,
+    skippedFiles: input.skippedFiles,
+    usersAdded: userSync.added,
+    usersUpdated: userSync.updated,
+    message,
+  };
+}
+
 export async function ingestPromptsFromPromptsDirectories(
   prisma: PrismaClient,
 ): Promise<ImportPromptsResult> {
@@ -201,41 +291,164 @@ export async function ingestPromptsFromPromptsDirectories(
   }
 
   const { rows, duplicatesDropped, skippedFiles } = mergeRowsDedupeById(filePaths);
-  const guidelineId = await getOrCreateDatasetGuideline(prisma);
-  const { synced, skipped } = await upsertTaskRows(prisma, rows, guidelineId);
-  const userSync = syncUsersFromPromptImportRows(rows);
-
-  const fileList =
-    filePaths.length <= 3
-      ? filePaths.map((p) => p.split(/[/\\]/).slice(-2).join("/")).join(", ")
-      : `${filePaths.length} files`;
-
-  let message = `Synced ${synced} prompt(s) from ${fileList}`;
-  if (skipped > 0) message += ` (${skipped} skipped with empty prompt text)`;
-  if (duplicatesDropped > 0) {
-    message += `. Dropped ${duplicatesDropped} duplicate id(s) across files.`;
-  }
-  if (skippedFiles.length > 0) {
-    const names = skippedFiles.map((s) => path.basename(s.filePath)).join(", ");
-    message += `. Skipped ${skippedFiles.length} non-task file(s): ${names}.`;
-  }
-  if (userSync.added > 0 || userSync.updated > 0) {
-    message += `. Users: ${userSync.added} added, ${userSync.updated} updated in users/users.json (${userSync.total} total).`;
-  } else if (userSync.candidatesSeen > 0) {
-    message += `. Users: all ${userSync.candidatesSeen} author(s) already in users/users.json.`;
-  }
-
-  return {
-    filePath: filePaths[0] ?? null,
+  return ingestMergedPromptRows(prisma, {
     filePaths,
-    synced,
-    skipped,
+    rows,
     duplicatesDropped,
     skippedFiles,
-    usersAdded: userSync.added,
-    usersUpdated: userSync.updated,
-    message,
-  };
+  });
+}
+
+export async function ingestPromptsFromPromptsDirectoriesForEnv(
+  prisma: PrismaClient,
+  envFilter: EnvFilter,
+  options?: { createdSince?: Date },
+): Promise<ImportPromptsResult> {
+  const createdSince = options?.createdSince;
+  const filePaths = listPromptsDirectoryImportFiles();
+
+  if (filePaths.length === 0) {
+    return {
+      filePath: null,
+      filePaths: [],
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped: 0,
+      skippedFiles: [],
+      usersAdded: 0,
+      usersUpdated: 0,
+      message:
+        "No .json or .csv files found in Prompts/ or prompts/. Add prompt exports to those folders first.",
+    };
+  }
+
+  const { rows, duplicatesDropped, skippedFiles } = mergeRowsDedupeById(filePaths);
+  if (rows.length === 0) {
+    return {
+      filePath: filePaths[0] ?? null,
+      filePaths,
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped,
+      skippedFiles,
+      usersAdded: 0,
+      usersUpdated: 0,
+      message: "No prompt task rows could be imported from disk.",
+    };
+  }
+
+  let matching = rows.filter(({ row }) => taskRowMatchesEnv(row, envFilter));
+  if (createdSince) {
+    matching = matching.filter(({ row }) => taskRowMatchesCreatedSince(row, createdSince));
+  }
+  if (matching.length === 0) {
+    return {
+      filePath: filePaths[0] ?? null,
+      filePaths,
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped,
+      skippedFiles,
+      usersAdded: 0,
+      usersUpdated: 0,
+      message: createdSince
+        ? "No prompt rows on disk matched the selected environment and date window."
+        : "No prompt rows on disk matched the selected environment.",
+    };
+  }
+
+  return ingestMergedPromptRows(prisma, {
+    filePaths,
+    rows: matching,
+    duplicatesDropped,
+    skippedFiles,
+    envFilter,
+    createdSince,
+  });
+}
+
+export async function ingestPromptsFromPromptsDirectoriesForProject(
+  prisma: PrismaClient,
+  projectFilter: ProjectFilter,
+  options?: { createdSince?: Date },
+): Promise<ImportPromptsResult> {
+  const createdSince = options?.createdSince;
+  const allFilePaths = listPromptsDirectoryImportFiles();
+  const filePaths =
+    projectFilter === "all"
+      ? allFilePaths
+      : allFilePaths.filter((filePath) =>
+          projectMatchesFilter(
+            { projectKey: projectKeyFromPromptImportPath(filePath) },
+            projectFilter,
+          ),
+        );
+
+  if (filePaths.length === 0) {
+    return {
+      filePath: null,
+      filePaths: [],
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped: 0,
+      skippedFiles: [],
+      usersAdded: 0,
+      usersUpdated: 0,
+      message:
+        projectFilter === "all"
+          ? "No .json or .csv files found in Prompts/ or prompts/. Add prompt exports to those folders first."
+          : "No prompt import files on disk matched the selected project.",
+    };
+  }
+
+  const { rows, duplicatesDropped, skippedFiles } = mergeRowsDedupeById(filePaths);
+  if (rows.length === 0) {
+    return {
+      filePath: filePaths[0] ?? null,
+      filePaths,
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped,
+      skippedFiles,
+      usersAdded: 0,
+      usersUpdated: 0,
+      message: "No prompt task rows could be imported from disk.",
+    };
+  }
+
+  let matching = rows;
+  if (projectFilter !== "all") {
+    matching = matching.filter(({ projectKey }) =>
+      projectMatchesFilter({ projectKey }, projectFilter),
+    );
+  }
+  if (createdSince) {
+    matching = matching.filter(({ row }) => taskRowMatchesCreatedSince(row, createdSince));
+  }
+  if (matching.length === 0) {
+    return {
+      filePath: filePaths[0] ?? null,
+      filePaths,
+      synced: 0,
+      skipped: 0,
+      duplicatesDropped,
+      skippedFiles,
+      usersAdded: 0,
+      usersUpdated: 0,
+      message: createdSince
+        ? "No prompt rows on disk matched the selected project and date window."
+        : "No prompt rows on disk matched the selected project.",
+    };
+  }
+
+  return ingestMergedPromptRows(prisma, {
+    filePaths,
+    rows: matching,
+    duplicatesDropped,
+    skippedFiles,
+    projectFilter,
+    createdSince,
+  });
 }
 
 /**

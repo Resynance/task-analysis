@@ -25,6 +25,13 @@ export async function POST(req: Request) {
     }
 
     const roster = parsed.data.roster ?? "task_writers";
+    if (roster === "task_writers") {
+      return NextResponse.json(
+        { error: "CSV roster compare is disabled for the task writers dashboard." },
+        { status: 400 },
+      );
+    }
+
     const compare = compareOffboardingRosterExport({
       roster,
       exportCsvContent: parsed.data.csvContent,

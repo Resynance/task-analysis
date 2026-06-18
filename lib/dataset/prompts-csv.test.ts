@@ -43,4 +43,26 @@ describe("parsePromptsCsvFile (tryouts-style)", () => {
 
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it("reads user_story and scenario_title columns", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "tryouts-csv-"));
+    const filePath = path.join(dir, "tryouts.csv");
+    writeFileSync(
+      filePath,
+      [
+        "task_id,task_key,created_at,lifecycle_status,prompt,env_key,user_story,scenario_title,task_scenario_id",
+        '"id-4","task_4","2026-01-01T00:00:00Z","production","Hello","harbor","As a user, I want …","Checkout",42',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const rows = parsePromptsCsvFile(filePath);
+    expect(rows[0]).toMatchObject({
+      user_story: "As a user, I want …",
+      scenario_title: "Checkout",
+      task_scenario_id: 42,
+    });
+
+    rmSync(dir, { recursive: true, force: true });
+  });
 });

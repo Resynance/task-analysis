@@ -8,6 +8,7 @@ import {
 } from "@/lib/offboarding-review-templating-shared";
 import { sortAuthenticityTasksNewestFirst } from "@/lib/user-task-authenticity-pdf";
 import type { UserTaskAuthenticityTaskResult } from "@/lib/user-task-authenticity-types";
+import { fleetDashboardTaskLinkHtml } from "@/lib/fleet-expert-profile-url";
 
 export type OffboardingTemplatingTemplateGroup = {
   key: string;
@@ -110,7 +111,9 @@ function buildTemplateGroupsHtml(groups: OffboardingTemplatingTemplateGroup[]): 
         <p><strong>${group.count} tasks</strong> share this opening pattern</p>
         <p class="muted"><code>${escapeHtml(group.key)}</code></p>
         <p>${escapeHtml(group.preview)}</p>
-        <p class="muted">Task ids: ${group.taskIds.map((id) => escapeHtml(id)).join(", ")}</p>
+        <p class="muted">Task ids: ${group.taskIds
+          .map((id) => fleetDashboardTaskLinkHtml(id, id, escapeHtml))
+          .join(", ")}</p>
       </article>`,
     )
     .join("");
@@ -130,13 +133,17 @@ function buildTaskHtml(task: UserTaskAuthenticityTaskResult): string {
     .join("");
 
   const neighbor = task.nearestNeighbor
-    ? `<p><strong>Nearest neighbor:</strong> ${escapeHtml(task.nearestNeighbor.id)} (${task.nearestNeighbor.score}% overlap)</p>`
+    ? `<p><strong>Nearest neighbor:</strong> ${fleetDashboardTaskLinkHtml(
+        task.nearestNeighbor.id,
+        `${task.nearestNeighbor.id} (${task.nearestNeighbor.score}% overlap)`,
+        escapeHtml,
+      )}</p>`
     : "";
 
   return `<section class="task ${suspected ? "task-suspected" : ""}">
     <div class="task-head">
       <span class="pill ${suspected ? "pill-suspected" : "pill-clear"}">${suspected ? "Suspected" : "Clear"}</span>
-      <code>${escapeHtml(task.id)}</code>
+      <code>${fleetDashboardTaskLinkHtml(task.id, task.id, escapeHtml)}</code>
       <span>Template group size ${task.templateGroupSize}</span>
       <span>Signal score ${templatingSignalScore(task)}</span>
     </div>
@@ -180,6 +187,8 @@ export function buildOffboardingTemplatingReportHtml(
   p { margin: 6pt 0; }
   ul { margin: 4pt 0 8pt 16pt; padding: 0; }
   code { background: #f4f4f5; border-radius: 3px; font-size: 9pt; padding: 1px 4px; }
+  a { color: #1d4ed8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .meta { color: #52525b; font-size: 9.5pt; margin-bottom: 14pt; }
   .muted { color: #71717a; font-size: 9.5pt; }
   .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; margin: 10pt 0 12pt; }

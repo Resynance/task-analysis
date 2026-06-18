@@ -6,6 +6,11 @@ import {
   projectAndEnvFromFeedbackCsvPath,
   type FeedbackCsvRow,
 } from "@/lib/dataset/feedback-csv";
+import { envMatchesFilter, type EnvFilter } from "@/lib/task-environment";
+import {
+  projectMatchesFilter,
+  type ProjectFilter,
+} from "@/lib/task-project";
 
 function toBool(raw: string | null | undefined): boolean | null {
   if (!raw) return null;
@@ -18,6 +23,7 @@ function toBool(raw: string | null | undefined): boolean | null {
 function buildExtra(row: FeedbackCsvRow): Record<string, unknown> {
   return {
     is_positive: toBool(row.is_positive),
+    is_helpful: toBool(row.is_helpful),
     is_admin: toBool(row.is_admin),
     prompt_quality_rating: row.prompt_quality_rating ?? null,
     rejection_reason: row.rejection_reason ?? null,
@@ -54,18 +60,50 @@ export type ImportFeedbackResult = {
   message: string;
 };
 
+function feedbackRowMatchesCreatedSince(
+  row: FeedbackCsvRow,
+  createdSince: Date,
+): boolean {
+  const created = row.created_at?.trim();
+  if (!created) return false;
+  const ms = Date.parse(created);
+  return Number.isFinite(ms) && ms >= createdSince.getTime();
+}
+
 export async function ingestFeedbackFromFeedbackDirectory(
   prisma: PrismaClient,
+  options?: {
+    envFilter?: EnvFilter;
+    projectFilter?: ProjectFilter;
+    createdSince?: Date;
+  },
 ): Promise<ImportFeedbackResult> {
-  const filePaths = listFeedbackCsvFiles();
+  const envFilter = options?.envFilter;
+  const projectFilter = options?.projectFilter;
+  const createdSince = options?.createdSince;
+  const allFilePaths = listFeedbackCsvFiles();
+  const filePaths = allFilePaths.filter((filePath) => {
+    const { projectKey, envKey } = projectAndEnvFromFeedbackCsvPath(filePath);
+    if (projectFilter && projectFilter !== "all") {
+      if (!projectMatchesFilter({ projectKey }, projectFilter)) return false;
+    }
+    if (envFilter && envFilter !== "all") {
+      if (!envMatchesFilter(envKey, envFilter)) return false;
+    }
+    return true;
+  });
+
   if (filePaths.length === 0) {
     return {
       filePaths: [],
       synced: 0,
       skipped: 0,
       duplicatesDropped: 0,
-      message:
-        "No feedback CSVs found. Add `feedback/*.csv` (export drops), `feedback/samples/*.csv` (tracked fixtures), or `feedback/<project>/*.csv` (local exports; see `.gitignore`).",
+      message: projectFilter && projectFilter !== "all"
+        ? "No feedback CSV files matched the selected project."
+        : envFilter && envFilter !== "all"
+          ? "No feedback CSV files matched the selected environment."
+          : "No feedback CSVs found. Add `feedback/*.csv` (export drops), `feedback/samples/*.csv` (tracked fixtures), or `feedback/<project>/*.csv` (local exports; see `.gitignore`).",
     };
   }
 
@@ -87,7 +125,12 @@ export async function ingestFeedbackFromFeedbackDirectory(
 
   let synced = 0;
   let skipped = 0;
+  let skippedOutsideWindow = 0;
   for (const { row, envKey, projectKey } of byId.values()) {
+    if (createdSince && !feedbackRowMatchesCreatedSince(row, createdSince)) {
+      skippedOutsideWindow += 1;
+      continue;
+    }
     const body = bodyFromRow(row);
     if (!body) {
       skipped += 1;
@@ -143,7 +186,18 @@ export async function ingestFeedbackFromFeedbackDirectory(
   }
 
   let message = `Synced ${synced} feedback row(s) from ${filePaths.length} csv file(s)`;
+  if (projectFilter && projectFilter !== "all") {
+    message += " for the selected project (all environments)";
+  } else if (envFilter && envFilter !== "all") {
+    message += " for the selected environment";
+  }
+  if (createdSince) {
+    message += ` created on or after ${createdSince.toISOString()}`;
+  }
   if (skipped > 0) message += ` (${skipped} skipped with empty feedback content)`;
+  if (skippedOutsideWindow > 0) {
+    message += ` (${skippedOutsideWindow} outside the date window)`;
+  }
   if (duplicatesDropped > 0) {
     message += `. Dropped ${duplicatesDropped} duplicate feedback_id row(s).`;
   }

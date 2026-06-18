@@ -36,6 +36,7 @@ export function lookupOffboardingReviewUsers(
     userId: profile.id,
     displayName: profile.fullName,
     email: profile.email,
+    source: "local" as const,
   }));
 }
 

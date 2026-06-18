@@ -5,9 +5,14 @@ import type {
   SeniorReviewFlagStatus,
   SeniorReviewFlagTask,
   SeniorReviewFlagWriterAggregate,
+  SeniorReviewFlagFlaggerAggregate,
+  SeniorReviewFlagFleetFeedbackCache,
+  SeniorReviewFlagFlaggerSortColumn,
+  SeniorReviewFlagSortDirection,
   SeniorReviewFlagsBucket,
   SeniorReviewFlagsSnapshot,
 } from "@/lib/senior-review-flags-types";
+import { fleetDashboardTaskUrl } from "@/lib/fleet-expert-profile-url";
 import {
   isTryoutsImportProject,
   TRYOUTS_PROJECT_SLUG,
@@ -16,6 +21,7 @@ import {
 const REASON_LABELS: Record<string, string> = {
   ai_generated: "AI generated",
   repeatedly_ignores_qa_feedback: "Repeatedly ignores QA feedback",
+  high_task_rejection_rate: "High rate of rejection on tasks",
   poor_feedback_from_previous_qa: "Poor feedback from previous QA",
   possible_duplicate: "Possible duplicate",
   other: "Other",
@@ -246,10 +252,11 @@ export function collectSeniorReviewFlagTaskIdsForPerson(
 }
 
 export function fleetTaskUrl(taskKey: string | null, taskId: string): string {
-  if (taskKey?.trim()) {
-    return `https://fleetai.com/work/problems?task=${encodeURIComponent(taskKey.trim())}`;
+  const id = taskId.trim() || taskKey?.trim() || "";
+  if (!id) {
+    throw new Error("Task id is required.");
   }
-  return `https://fleetai.com/work/problems?taskId=${encodeURIComponent(taskId)}`;
+  return fleetDashboardTaskUrl(id);
 }
 
 export function seniorReviewFlagsSummary(snapshot: SeniorReviewFlagsSnapshot): {
@@ -282,6 +289,177 @@ export function seniorReviewWriterStorageKey(person: {
 
 function seniorReviewWriterKey(flag: SeniorReviewFlagRow): string | null {
   return seniorReviewWriterStorageKey(flag.task.creator);
+}
+
+function seniorReviewFlaggerKey(flag: SeniorReviewFlagRow): string | null {
+  return seniorReviewWriterStorageKey(flag.flagger);
+}
+
+export function feedbackCountForSeniorReviewPerson(
+  countsByKey: Readonly<Record<string, number>>,
+  person: {
+    id?: string | null;
+    email?: string | null;
+    fullName?: string | null;
+  },
+): number {
+  const id = person.id?.trim().toLowerCase();
+  if (id) return countsByKey[`id:${id}`] ?? 0;
+  const email = person.email?.trim().toLowerCase();
+  if (email) return countsByKey[`email:${email}`] ?? 0;
+  const name = person.fullName?.trim().toLowerCase();
+  if (name) return countsByKey[`name:${name}`] ?? 0;
+  return 0;
+}
+
+export function collectSeniorReviewFlagFlaggers(
+  snapshot: SeniorReviewFlagsSnapshot,
+  statuses: SeniorReviewFlagStatus[] = ["pending", "confirmed", "dismissed"],
+): Omit<
+  SeniorReviewFlagFlaggerAggregate,
+  "feedbackCount" | "feedbackFetchedAtIso" | "flagRatePercent"
+>[] {
+  const byKey = new Map<
+    string,
+    Omit<
+      SeniorReviewFlagFlaggerAggregate,
+      "feedbackCount" | "feedbackFetchedAtIso" | "flagRatePercent"
+    >
+  >();
+
+  for (const status of statuses) {
+    for (const flag of snapshot[status].flags) {
+      const key = seniorReviewFlaggerKey(flag);
+      if (!key) continue;
+
+      let row = byKey.get(key);
+      if (!row) {
+        row = {
+          flaggerId: flag.flagger.id,
+          fullName: flag.flagger.fullName,
+          email: flag.flagger.email,
+          flagCount: 0,
+          pendingCount: 0,
+          confirmedCount: 0,
+          dismissedCount: 0,
+        };
+        byKey.set(key, row);
+      }
+
+      row.flagCount += 1;
+      if (status === "pending") row.pendingCount += 1;
+      if (status === "confirmed") row.confirmedCount += 1;
+      if (status === "dismissed") row.dismissedCount += 1;
+
+      if (!row.flaggerId && flag.flagger.id) row.flaggerId = flag.flagger.id;
+      if (!row.fullName && flag.flagger.fullName) row.fullName = flag.flagger.fullName;
+      if (!row.email && flag.flagger.email) row.email = flag.flagger.email;
+    }
+  }
+
+  return [...byKey.values()].sort((a, b) => {
+    if (b.flagCount !== a.flagCount) return b.flagCount - a.flagCount;
+    const nameA = (a.fullName ?? a.email ?? "").toLowerCase();
+    const nameB = (b.fullName ?? b.email ?? "").toLowerCase();
+    return nameA.localeCompare(nameB);
+  });
+}
+
+export function seniorReviewFlaggerFlagRatePercent(
+  flagCount: number,
+  feedbackCount: number | null,
+): number | null {
+  if (feedbackCount == null || feedbackCount <= 0) return null;
+  return Math.round((flagCount / feedbackCount) * 1000) / 10;
+}
+
+export function attachFleetFeedbackCountsToFlaggers(
+  flaggers: Omit<
+    SeniorReviewFlagFlaggerAggregate,
+    "feedbackCount" | "feedbackFetchedAtIso" | "flagRatePercent"
+  >[],
+  fleetFeedbackByUserId: Readonly<Record<string, SeniorReviewFlagFleetFeedbackCache>>,
+): SeniorReviewFlagFlaggerAggregate[] {
+  return flaggers.map((row) => {
+    const userId = row.flaggerId?.trim().toLowerCase();
+    const cached = userId ? fleetFeedbackByUserId[userId] : undefined;
+    const feedbackCount = cached?.feedbackCount ?? null;
+    return {
+      ...row,
+      feedbackCount,
+      feedbackFetchedAtIso: cached?.fetchedAtIso ?? null,
+      flagRatePercent: seniorReviewFlaggerFlagRatePercent(row.flagCount, feedbackCount),
+    };
+  });
+}
+
+function seniorReviewFlaggerDisplayName(
+  row: Pick<SeniorReviewFlagFlaggerAggregate, "fullName" | "email">,
+): string {
+  return (row.fullName ?? row.email ?? "").toLowerCase();
+}
+
+function compareSeniorReviewFlaggerNames(
+  a: Pick<SeniorReviewFlagFlaggerAggregate, "fullName" | "email">,
+  b: Pick<SeniorReviewFlagFlaggerAggregate, "fullName" | "email">,
+): number {
+  return seniorReviewFlaggerDisplayName(a).localeCompare(seniorReviewFlaggerDisplayName(b));
+}
+
+function compareNullableNumbers(
+  a: number | null,
+  b: number | null,
+  direction: SeniorReviewFlagSortDirection,
+): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  const dir = direction === "asc" ? 1 : -1;
+  return (a - b) * dir;
+}
+
+export function defaultSeniorReviewFlagFlaggerSortDirection(
+  column: SeniorReviewFlagFlaggerSortColumn,
+): SeniorReviewFlagSortDirection {
+  return column === "flagger" ? "asc" : "desc";
+}
+
+export function sortSeniorReviewFlagFlaggers(
+  flaggers: SeniorReviewFlagFlaggerAggregate[],
+  column: SeniorReviewFlagFlaggerSortColumn,
+  direction: SeniorReviewFlagSortDirection,
+): SeniorReviewFlagFlaggerAggregate[] {
+  const dir = direction === "asc" ? 1 : -1;
+
+  return [...flaggers].sort((a, b) => {
+    let primary = 0;
+    switch (column) {
+      case "flagger":
+        primary = compareSeniorReviewFlaggerNames(a, b) * dir;
+        break;
+      case "flagCount":
+        primary = (a.flagCount - b.flagCount) * dir;
+        break;
+      case "pendingCount":
+        primary = (a.pendingCount - b.pendingCount) * dir;
+        break;
+      case "confirmedCount":
+        primary = (a.confirmedCount - b.confirmedCount) * dir;
+        break;
+      case "dismissedCount":
+        primary = (a.dismissedCount - b.dismissedCount) * dir;
+        break;
+      case "feedbackCount":
+        primary = compareNullableNumbers(a.feedbackCount, b.feedbackCount, direction);
+        break;
+      case "flagRatePercent":
+        primary = compareNullableNumbers(a.flagRatePercent, b.flagRatePercent, direction);
+        break;
+    }
+    if (primary !== 0) return primary;
+    if (b.flagCount !== a.flagCount) return b.flagCount - a.flagCount;
+    return compareSeniorReviewFlaggerNames(a, b);
+  });
 }
 
 export function collectSeniorReviewFlagWriters(

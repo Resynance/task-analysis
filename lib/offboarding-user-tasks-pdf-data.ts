@@ -13,7 +13,9 @@ import {
   fetchAllEvalTasksForUserWithPrompt,
   fetchBestEvalVersionsByTaskIds,
   mergeFleetVersionIntoTaskDetail,
+  enrichFleetUserEvalTasksWithWriterNotes,
   type FleetUserEvalTaskDetailRow,
+  type FleetUserEvalTaskRow,
 } from "@/lib/fleet-user-eval-tasks";
 import { resolveFleetAccessToken } from "@/lib/fleet-session-auth";
 import {
@@ -117,6 +119,23 @@ function resolveLocalPrompt(
   return null;
 }
 
+function writerNotesFromLocalExtra(extra: unknown): string | null {
+  if (!extra || typeof extra !== "object") return null;
+  const notes = (extra as Record<string, unknown>).revision_writer_notes;
+  return typeof notes === "string" && notes.trim() ? notes.trim() : null;
+}
+
+function writerNotesForTask(
+  fleetTask: Pick<FleetUserEvalTaskRow, "writerNotes">,
+  localExtra: unknown,
+): string | null {
+  return (
+    fleetTask.writerNotes?.trim() ||
+    writerNotesFromLocalExtra(localExtra) ||
+    null
+  );
+}
+
 function qaReviewedFromFleetTask(
   fleetTask: Pick<FleetUserEvalTaskWithIngest, "hasQaFeedback">,
 ): boolean | null {
@@ -134,6 +153,7 @@ function rowFromFleetAndLocal(
     fleetPrompt?.prompt ||
     "—";
   return {
+    taskId: fleetTask.id,
     taskKey: fleetTask.key ?? local?.sourceKey ?? null,
     project:
       (local ? projectFromLocalPrompt(local) : null) ?? projectFromFleetTask(fleetTask),
@@ -147,11 +167,13 @@ function rowFromFleetAndLocal(
       local?.createdAt ?? new Date(0),
       fleetTask.created_at,
     ),
+    writerNotes: writerNotesForTask(fleetTask, local?.extra),
   };
 }
 
 function rowFromLocalOnly(local: LocalPromptRow): OffboardingUserTasksPdfRow {
   return {
+    taskId: local.sourceId,
     taskKey: local.sourceKey,
     project: projectFromLocalPrompt(local),
     prompt: local.body,
@@ -159,6 +181,7 @@ function rowFromLocalOnly(local: LocalPromptRow): OffboardingUserTasksPdfRow {
     lifecycleStage: lifecycleFromExtra(local.extra),
     hasQaFeedback: null,
     createdAtIso: createdAtIso(local.sourceCreated, local.createdAt, null),
+    writerNotes: writerNotesFromLocalExtra(local.extra),
   };
 }
 
@@ -191,6 +214,7 @@ async function loadFleetTaskDetailsForUser(
       return mergeFleetVersionIntoTaskDetail(task, version);
     });
   }
+  tasks = await enrichFleetUserEvalTasksWithWriterNotes(fleetOpts, tasks);
 
   const promptByTaskId = new Map<string, { prompt: string; envKey: string | null }>();
   for (const task of tasks) {

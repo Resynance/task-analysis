@@ -14,7 +14,7 @@ export const USER_PROVIDED_QA_FEEDBACK_SELECT =
   "is_positive_feedback,is_admin_feedback,is_system_feedback,created_by," +
   "proposed_prompt_changes,proposed_verifier_changes," +
   "eval_tasks!eval_task_qa_feedback_eval_task_id_fkey(" +
-  "id,key,task_lifecycle_status,task_project_target_id," +
+  "id,key,env_key,task_lifecycle_status,task_project_target_id," +
   `task_project_targets(${FLEET_TASK_PROJECT_TARGET_SCENARIO_SELECT})` +
   ")";
 
@@ -40,7 +40,7 @@ export type FleetUserProvidedQaFeedbackRow = FleetTaskFeedbackItem & {
   taskScenarioId: number | null;
   scenarioTitle: string | null;
   userStory: string | null;
-  envKey: null;
+  envKey: string | null;
   feedbackData: unknown;
   qaToolUseWorkflow: unknown;
   proposedPromptChanges: string | null;
@@ -50,6 +50,7 @@ export type FleetUserProvidedQaFeedbackRow = FleetTaskFeedbackItem & {
 type RawEvalTaskEmbed = {
   id?: string;
   key?: string | null;
+  env_key?: string | null;
   task_lifecycle_status?: string | null;
   task_project_target_id?: string | null;
   task_project_targets?:
@@ -124,6 +125,50 @@ export function buildUserProvidedQaFeedbackPageUrl(
   return `${restBase}/eval_task_qa_feedback?${params.toString()}`;
 }
 
+export function buildUserProvidedQaFeedbackCountUrl(
+  restBase: string,
+  userId: string,
+  options: Pick<
+    FetchUserProvidedQaFeedbackOptions,
+    "verdict" | "createdAfter" | "createdBefore" | "excludeSystem" | "excludeAdmin"
+  > = {},
+): string {
+  const params = new URLSearchParams();
+  params.set("select", "id");
+  params.set("created_by", `eq.${userId}`);
+
+  if (options.verdict === "approved") {
+    params.set("is_positive_feedback", "eq.true");
+  } else if (options.verdict === "rejected") {
+    params.set("is_positive_feedback", "eq.false");
+  }
+
+  if (options.excludeSystem !== false) {
+    params.set("is_system_feedback", "eq.false");
+  }
+  if (options.excludeAdmin) {
+    params.set("is_admin_feedback", "eq.false");
+  }
+
+  if (options.createdAfter?.trim()) {
+    params.set("created_at", `gte.${options.createdAfter.trim()}`);
+  }
+  if (options.createdBefore?.trim()) {
+    params.append("created_at", `lte.${options.createdBefore.trim()}`);
+  }
+
+  return `${restBase}/eval_task_qa_feedback?${params.toString()}`;
+}
+
+/** Parse Supabase `Content-Range: 0-97/98` total count. */
+export function parseSupabaseContentRangeTotal(contentRange: string | null): number | null {
+  if (!contentRange?.trim()) return null;
+  const match = contentRange.trim().match(/\/(\d+)$/);
+  if (!match) return null;
+  const total = Number(match[1]);
+  return Number.isFinite(total) ? total : null;
+}
+
 export function flattenUserProvidedQaFeedbackRow(
   row: RawProvidedFeedbackRow,
 ): FleetUserProvidedQaFeedbackRow | null {
@@ -152,6 +197,7 @@ export function flattenUserProvidedQaFeedbackRow(
     ? flattenFleetUserEvalTask({
         id: taskEmbed.id,
         key: taskEmbed.key ?? null,
+        env_key: taskEmbed.env_key ?? null,
         task_lifecycle_status: taskEmbed.task_lifecycle_status ?? null,
         created_at: null,
         task_project_target_id: taskEmbed.task_project_target_id ?? null,
@@ -172,7 +218,7 @@ export function flattenUserProvidedQaFeedbackRow(
     taskScenarioId: taskFlat?.taskScenarioId ?? null,
     scenarioTitle: taskFlat?.scenarioTitle ?? null,
     userStory: taskFlat?.userStory ?? null,
-    envKey: null,
+    envKey: taskFlat?.env_key ?? null,
     feedbackData: row.feedback_data ?? null,
     qaToolUseWorkflow: row.qa_tool_use_workflow ?? null,
     proposedPromptChanges: row.proposed_prompt_changes?.trim()
@@ -252,6 +298,32 @@ export async function fetchAllUserProvidedQaFeedback(
   }
 
   return all;
+}
+
+/** Count QA feedback rows (matches Fleet expert profile → QA Stats → Reviews Completed). */
+export async function fetchUserProvidedQaFeedbackCount(
+  opts: FleetSupabaseClientOptions,
+  userId: string,
+  options: FetchUserProvidedQaFeedbackOptions = {},
+): Promise<number> {
+  const url = buildUserProvidedQaFeedbackCountUrl(opts.config.restBase, userId, options);
+  const res = await fetch(url, {
+    headers: {
+      accept: "application/json",
+      apikey: opts.config.anonKey,
+      authorization: `Bearer ${opts.accessToken}`,
+      Prefer: "count=exact",
+    },
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Supabase count ${res.status}: ${body.slice(0, 400)}`);
+  }
+  const total = parseSupabaseContentRangeTotal(res.headers.get("content-range"));
+  if (total == null) {
+    throw new Error("Supabase count response missing Content-Range total.");
+  }
+  return total;
 }
 
 export function summarizeUserProvidedQaFeedback(

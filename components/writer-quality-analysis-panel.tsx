@@ -2,8 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import type { WriterQualityAnalysisReport } from "@/lib/writer-quality-analysis-types";
+import { useCallback, useMemo, useState } from "react";
+import { offboardingReviewActivePath } from "@/lib/offboarding-review-dashboard-paths";
+import type {
+  SeniorReviewFlagsOffboardingPresenceSlice,
+  SeniorReviewFlagsOffboardingTasksFetch,
+} from "@/lib/senior-review-flags-types";
+import type {
+  WriterQualityAnalysisReport,
+  WriterQualityFlaggedWriter,
+} from "@/lib/writer-quality-analysis-types";
+import type { WriterQualityOffboardingImportResult } from "@/lib/writer-quality-analysis-offboarding-import";
 
 function formatWhen(iso: string | null): string {
   if (!iso) return "—";
@@ -29,15 +38,273 @@ function scorePill(score: string | null): string {
   }
 }
 
+type WriterImportState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | {
+      kind: "imported";
+      displayName: string;
+      tasksFetch?: SeniorReviewFlagsOffboardingTasksFetch | null;
+    }
+  | { kind: "already_on_dashboard" }
+  | { kind: "not_in_users_json" }
+  | { kind: "no_identity" }
+  | { kind: "error"; message: string };
+
+function formatTasksFetchSummary(
+  tasksFetch: SeniorReviewFlagsOffboardingTasksFetch | null | undefined,
+): string | null {
+  if (!tasksFetch) return null;
+  if (!tasksFetch.ok) {
+    return `Tasks not fetched: ${tasksFetch.error}`;
+  }
+  const parts = [tasksFetch.ingestMessage];
+  if (tasksFetch.missingCount > 0) {
+    parts.push(`${tasksFetch.missingCount} missing locally`);
+  }
+  if (tasksFetch.expertTaskStatsError) {
+    parts.push("profile stats unavailable");
+  }
+  return parts.join(" · ");
+}
+
+function isWriterOnOffboardingDashboard(
+  writer: WriterQualityFlaggedWriter,
+  presence: SeniorReviewFlagsOffboardingPresenceSlice,
+  importedUserIds: Set<string>,
+): boolean {
+  const id = writer.userId?.trim().toLowerCase();
+  if (id) {
+    if (importedUserIds.has(id)) return true;
+    if (presence.userIds.some((userId) => userId.toLowerCase() === id)) return true;
+  }
+  const email = writer.email?.trim().toLowerCase();
+  if (email && presence.emails.some((row) => row.toLowerCase() === email)) {
+    return true;
+  }
+  return false;
+}
+
+function WriterOffboardingImportActions(props: {
+  writer: WriterQualityFlaggedWriter;
+  offboardingPresence: SeniorReviewFlagsOffboardingPresenceSlice;
+  importedUserIds: Set<string>;
+  importState: WriterImportState;
+  onImport: (writer: WriterQualityFlaggedWriter) => void;
+}) {
+  const onDashboard = isWriterOnOffboardingDashboard(
+    props.writer,
+    props.offboardingPresence,
+    props.importedUserIds,
+  );
+  const state = props.importState;
+  const dashboardHref = offboardingReviewActivePath("task_writers");
+
+  if (
+    onDashboard ||
+    state.kind === "already_on_dashboard" ||
+    state.kind === "imported"
+  ) {
+    const tasksSummary =
+      state.kind === "imported" ? formatTasksFetchSummary(state.tasksFetch) : null;
+    return (
+      <div className="space-y-1 text-xs">
+        <span className="text-emerald-400/90">
+          {state.kind === "imported" ? "Added to offboarding" : "On offboarding dashboard"}
+        </span>
+        {tasksSummary ? (
+          <p
+            className={
+              state.kind === "imported" &&
+              state.tasksFetch &&
+              !state.tasksFetch.ok
+                ? "text-amber-300/80"
+                : "text-zinc-500"
+            }
+          >
+            {tasksSummary}
+          </p>
+        ) : null}
+        <Link href={dashboardHref} className="block text-amber-200/80 hover:underline">
+          Open task writers dashboard →
+        </Link>
+      </div>
+    );
+  }
+
+  if (!props.writer.userId?.trim() && !props.writer.email?.trim()) {
+    return (
+      <p className="text-xs text-zinc-600">No Fleet id or email for import</p>
+    );
+  }
+
+  if (!props.writer.matchedInUsersJson) {
+    return (
+      <p className="text-xs text-zinc-600">
+        Not in users.json — add via Fleet profile on the offboarding dashboard
+      </p>
+    );
+  }
+
+  if (state.kind === "not_in_users_json") {
+    return (
+      <p className="text-xs text-amber-300/80">
+        Not in users.json — cannot add automatically
+      </p>
+    );
+  }
+
+  if (state.kind === "loading") {
+    return (
+      <p className="text-xs text-zinc-500">Adding to offboarding…</p>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <div className="space-y-1">
+        <p className="text-xs text-rose-300/90">{state.message}</p>
+        <button
+          type="button"
+          onClick={() => props.onImport(props.writer)}
+          className="rounded-md border border-zinc-700 bg-zinc-900/60 px-3 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-800/80"
+        >
+          Retry add to offboarding
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => props.onImport(props.writer)}
+      className="rounded-md border border-amber-800/70 bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-100/95 transition hover:bg-amber-950/55"
+    >
+      Add to offboarding dashboard
+    </button>
+  );
+}
+
 export function WriterQualityAnalysisPanel(props: {
   report: WriterQualityAnalysisReport | null;
   loadError: string | null;
   archivePathDisplay: string;
+  offboardingPresence: SeniorReviewFlagsOffboardingPresenceSlice;
 }) {
-  const { report, loadError, archivePathDisplay } = props;
+  const { report, loadError, archivePathDisplay, offboardingPresence } = props;
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [importedUserIds, setImportedUserIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [importStateByKey, setImportStateByKey] = useState<
+    Record<string, WriterImportState>
+  >({});
+
+  const importWriterToOffboarding = useCallback(
+    async (writer: WriterQualityFlaggedWriter) => {
+      if (!report) return;
+
+      if (isWriterOnOffboardingDashboard(writer, offboardingPresence, importedUserIds)) {
+        setImportStateByKey((prev) => ({
+          ...prev,
+          [writer.key]: { kind: "already_on_dashboard" },
+        }));
+        return;
+      }
+
+      setImportStateByKey((prev) => ({
+        ...prev,
+        [writer.key]: { kind: "loading" },
+      }));
+
+      try {
+        const res = await fetch(
+          "/api/special-projects/writer-quality-analysis/import-offboarding",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              writer,
+              channelName: report.channelName,
+              windowDays: report.windowDays,
+            }),
+          },
+        );
+        const data = (await res.json()) as {
+          result?: WriterQualityOffboardingImportResult & {
+            tasksFetch?: SeniorReviewFlagsOffboardingTasksFetch | null;
+          };
+          error?: string;
+        };
+
+        if (!res.ok || !data.result) {
+          throw new Error(data.error ?? "Import failed.");
+        }
+
+        const { result } = data;
+        if (result.kind === "imported") {
+          setImportedUserIds((prev) => {
+            const next = new Set(prev);
+            next.add(result.userId.toLowerCase());
+            return next;
+          });
+          setImportStateByKey((prev) => ({
+            ...prev,
+            [writer.key]: {
+              kind: "imported",
+              displayName: result.displayName,
+              tasksFetch: "tasksFetch" in result ? result.tasksFetch ?? null : null,
+            },
+          }));
+          return;
+        }
+        if (result.kind === "already_on_dashboard") {
+          setImportedUserIds((prev) => {
+            const next = new Set(prev);
+            next.add(result.userId.toLowerCase());
+            return next;
+          });
+          setImportStateByKey((prev) => ({
+            ...prev,
+            [writer.key]: { kind: "already_on_dashboard" },
+          }));
+          return;
+        }
+        if (result.kind === "not_in_users_json") {
+          setImportStateByKey((prev) => ({
+            ...prev,
+            [writer.key]: { kind: "not_in_users_json" },
+          }));
+          return;
+        }
+        if (result.kind === "no_identity") {
+          setImportStateByKey((prev) => ({
+            ...prev,
+            [writer.key]: { kind: "no_identity" },
+          }));
+        }
+      } catch (error) {
+        setImportStateByKey((prev) => ({
+          ...prev,
+          [writer.key]: {
+            kind: "error",
+            message: error instanceof Error ? error.message : "Import failed.",
+          },
+        }));
+      }
+    },
+    [importedUserIds, offboardingPresence, report],
+  );
+
+  const offboardingWriterCount = useMemo(() => {
+    if (!report) return 0;
+    return report.flaggedWriters.filter((writer) =>
+      isWriterOnOffboardingDashboard(writer, offboardingPresence, importedUserIds),
+    ).length;
+  }, [importedUserIds, offboardingPresence, report]);
 
   async function refreshArchive() {
     setPending(true);
@@ -135,6 +402,17 @@ export function WriterQualityAnalysisPanel(props: {
                 Archive data through {formatWhen(report.archiveUpdatedAtIso)}.
               </p>
             ) : null}
+            <p className="mt-3 text-xs text-zinc-500">
+              {offboardingWriterCount} of {report.flaggedWriters.length} flagged writers
+              already on the{" "}
+              <Link
+                href={offboardingReviewActivePath("task_writers")}
+                className="text-amber-200/80 hover:underline"
+              >
+                offboarding task writers dashboard
+              </Link>
+              .
+            </p>
           </section>
 
           {report.flaggedWriters.length === 0 ? (
@@ -177,6 +455,14 @@ export function WriterQualityAnalysisPanel(props: {
                       {writer.taskCountLast7Days === 1 ? "" : "s"} (7d)
                     </p>
                   </div>
+
+                  <WriterOffboardingImportActions
+                    writer={writer}
+                    offboardingPresence={offboardingPresence}
+                    importedUserIds={importedUserIds}
+                    importState={importStateByKey[writer.key] ?? { kind: "idle" }}
+                    onImport={importWriterToOffboarding}
+                  />
 
                   {writer.flagEvents.length > 0 ? (
                     <div className="mt-4">

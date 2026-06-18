@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildUserProvidedQaFeedbackCountUrl,
   buildUserProvidedQaFeedbackPageUrl,
   flattenUserProvidedQaFeedbackRow,
+  parseSupabaseContentRangeTotal,
   summarizeUserProvidedQaFeedback,
   USER_PROVIDED_QA_FEEDBACK_SELECT,
 } from "@/lib/fleet-user-provided-feedback";
@@ -104,6 +106,26 @@ describe("buildUserProvidedQaFeedbackPageUrl", () => {
       { verdict: "approved" },
     );
     expect(url).toContain("is_positive_feedback=eq.true");
+  });
+});
+
+describe("buildUserProvidedQaFeedbackCountUrl", () => {
+  it("requests count=exact rows with non-system filter by default", () => {
+    const url = buildUserProvidedQaFeedbackCountUrl(
+      "https://example.supabase.co/rest/v1",
+      "user-1",
+    );
+    expect(url).toContain("created_by=eq.user-1");
+    expect(url).toContain("is_system_feedback=eq.false");
+    expect(url).toContain("select=id");
+  });
+});
+
+describe("parseSupabaseContentRangeTotal", () => {
+  it("parses total from Content-Range header", () => {
+    expect(parseSupabaseContentRangeTotal("0-97/98")).toBe(98);
+    expect(parseSupabaseContentRangeTotal("*/0")).toBe(0);
+    expect(parseSupabaseContentRangeTotal(null)).toBeNull();
   });
 });
 

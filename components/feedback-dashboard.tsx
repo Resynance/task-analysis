@@ -1,11 +1,28 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, useEffect } from "react";
+import { FeedbackIsPositivePill } from "@/components/feedback-qa-outcome-pill";
 import { FeedbackPromptQualityRatingPill } from "@/components/feedback-prompt-quality-rating-pill";
+import { FeedbackWriterHelpfulPill } from "@/components/feedback-writer-helpful-pill";
 import type { PromptScore } from "@/generated/prisma/enums";
 import type { FeedbackPromptQualityRating } from "@/lib/feedback-prompt-quality-rating";
-import { promptQualityRatingExportLabel } from "@/lib/feedback-prompt-quality-rating";
+import {
+  feedbackIsPositiveExportLabel,
+  type FeedbackQaOutcome,
+  type FeedbackQaOutcomeFilter,
+} from "@/lib/feedback-qa-outcome";
+import {
+  feedbackWriterHelpfulExportLabel,
+  type FeedbackWriterHelpful,
+  type FeedbackWriterHelpfulFilter,
+} from "@/lib/feedback-writer-helpful";
+import {
+  feedbackAuthorLabel,
+  type FeedbackPromptQualityFilter,
+  type FeedbackSortField,
+  type FeedbackSortOrder,
+} from "@/lib/feedback-library-page";
 import { requestOpenRouterCreditsRefresh } from "@/lib/openrouter-credits-refresh";
 import {
   type EnvFilter,
@@ -37,11 +54,16 @@ export type FeedbackRow = {
   createdByName: string | null;
   createdByEmail: string | null;
   promptQualityRating: FeedbackPromptQualityRating | null;
+  promptQualityRatingDisplay: string | null;
+  qaOutcome: FeedbackQaOutcome;
+  isPositive: boolean | null;
+  writerHelpful: FeedbackWriterHelpful | null;
+  rejectionReasonLabel: string | null;
 };
 
-type SortField = "createdAt" | "score";
-type SortDirection = "desc" | "asc";
-type PromptQualityFilter = "all" | "top_10" | "bottom_10" | "rated" | "unrated";
+type SortField = FeedbackSortField;
+type SortDirection = FeedbackSortOrder;
+type PromptQualityFilter = FeedbackPromptQualityFilter;
 
 function scoreLabel(score: PromptScore | null): string {
   if (!score) return "Not analyzed";
@@ -63,12 +85,7 @@ function scoreClass(score: PromptScore | null): string {
 }
 
 function getAuthorLabel(row: FeedbackRow): string {
-  return (
-    row.createdByName?.trim() ||
-    row.createdByEmail?.trim() ||
-    row.createdById?.trim() ||
-    "Unknown user"
-  );
+  return feedbackAuthorLabel(row);
 }
 
 function toCsvCell(value: string): string {
@@ -92,7 +109,21 @@ export function FeedbackDashboard(props: {
   envFilter: EnvFilter;
   envFilterOptions: EnvFilter[];
   bodySearchQuery: string;
+  userSearchQuery: string;
+  viewEnvFilter: string;
+  viewEnvOptions: string[];
+  promptQualityFilter: PromptQualityFilter;
+  qaOutcomeFilter: FeedbackQaOutcomeFilter;
+  writerHelpfulFilter: FeedbackWriterHelpfulFilter;
+  sortField: SortField;
+  sortDirection: SortDirection;
   selectedGuidelineId: string | null;
+  page: number;
+  perPage: number;
+  totalFiltered: number;
+  totalPages: number;
+  pendingInScope: number;
+  userOptions: string[];
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -108,93 +139,27 @@ export function FeedbackDashboard(props: {
     lastLabel: string;
   } | null>(null);
   const [searchDraft, setSearchDraft] = useState(props.bodySearchQuery);
-  const [selectedUserFilter, setSelectedUserFilter] = useState("");
-  const [selectedViewEnvFilter, setSelectedViewEnvFilter] = useState("all");
+  const [userSearchDraft, setUserSearchDraft] = useState(props.userSearchQuery);
   const [groupByUser, setGroupByUser] = useState(false);
-  const [sortField, setSortField] = useState<SortField>("createdAt");
-  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [analysisExtraInstructions, setAnalysisExtraInstructions] = useState("");
   const [reanalyzeScored, setReanalyzeScored] = useState(false);
   const [conductAnalysisOpen, setConductAnalysisOpen] = useState(true);
   const [viewFiltersOpen, setViewFiltersOpen] = useState(true);
-  const [promptQualityFilter, setPromptQualityFilter] =
-    useState<PromptQualityFilter>("all");
 
   const selectedGuidelineId =
     props.selectedGuidelineId ?? props.guidelines[0]?.id ?? null;
 
-  const pendingCount = useMemo(
-    () => props.rows.filter((r) => r.score == null).length,
-    [props.rows],
-  );
+  useEffect(() => {
+    setSearchDraft(props.bodySearchQuery);
+  }, [props.bodySearchQuery]);
 
-  const userOptions = useMemo(() => {
-    const users = new Set<string>();
-    for (const r of props.rows) {
-      users.add(getAuthorLabel(r));
-    }
-    return Array.from(users).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: "base" }),
-    );
-  }, [props.rows]);
+  useEffect(() => {
+    setUserSearchDraft(props.userSearchQuery);
+  }, [props.userSearchQuery]);
 
-  const viewEnvOptions = useMemo(() => {
-    const envs = new Set<string>();
-    for (const r of props.rows) {
-      const env = r.envKey?.trim();
-      if (env) envs.add(env);
-    }
-    return Array.from(envs).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: "base" }),
-    );
-  }, [props.rows]);
+  const pendingCount = props.pendingInScope;
 
-  const filteredRows = useMemo(() => {
-    const userQuery = selectedUserFilter.trim().toLowerCase();
-    return props.rows.filter((r) => {
-      if (selectedViewEnvFilter !== "all" && (r.envKey ?? "") !== selectedViewEnvFilter) {
-        return false;
-      }
-      if (promptQualityFilter === "top_10" && r.promptQualityRating !== "top_10") {
-        return false;
-      }
-      if (promptQualityFilter === "bottom_10" && r.promptQualityRating !== "bottom_10") {
-        return false;
-      }
-      if (promptQualityFilter === "rated" && r.promptQualityRating == null) {
-        return false;
-      }
-      if (promptQualityFilter === "unrated" && r.promptQualityRating != null) {
-        return false;
-      }
-      if (!userQuery) return true;
-      const userLabel = getAuthorLabel(r);
-      return userLabel.toLowerCase().includes(userQuery);
-    });
-  }, [props.rows, selectedUserFilter, selectedViewEnvFilter, promptQualityFilter]);
-
-  const sortedRows = useMemo(() => {
-    const scoreOrder: Record<PromptScore, number> = {
-      EXCELLENT: 3,
-      AVERAGE: 2,
-      POOR: 1,
-      PRUNED: 0,
-    };
-
-    const rows = [...filteredRows].sort((a, b) => {
-      if (sortField === "createdAt") {
-        const aTime = new Date(a.createdAt).getTime();
-        const bTime = new Date(b.createdAt).getTime();
-        return sortDirection === "asc" ? aTime - bTime : bTime - aTime;
-      }
-
-      const aScore = a.score ? scoreOrder[a.score] : 0;
-      const bScore = b.score ? scoreOrder[b.score] : 0;
-      return sortDirection === "asc" ? aScore - bScore : bScore - aScore;
-    });
-
-    return rows;
-  }, [filteredRows, sortDirection, sortField]);
+  const sortedRows = props.rows;
 
   const groupedRows = useMemo(() => {
     const buckets = new Map<string, FeedbackRow[]>();
@@ -216,9 +181,20 @@ export function FeedbackDashboard(props: {
     );
   }
 
+  function resetPageParam(params: URLSearchParams) {
+    params.delete("page");
+  }
+
   function pushWithParams(params: URLSearchParams) {
     const qs = params.toString();
     router.push(qs ? `/feedback?${qs}` : "/feedback", { scroll: false });
+  }
+
+  function applyPage(nextPage: number) {
+    const p = mergeParams();
+    if (nextPage <= 1) p.delete("page");
+    else p.set("page", String(nextPage));
+    pushWithParams(p);
   }
 
   function refresh() {
@@ -230,6 +206,8 @@ export function FeedbackDashboard(props: {
     if (next === "all") p.delete("project");
     else p.set("project", serializeProjectQueryValue(next));
     p.delete("env");
+    p.delete("viewEnv");
+    resetPageParam(p);
     pushWithParams(p);
   }
 
@@ -237,6 +215,8 @@ export function FeedbackDashboard(props: {
     const p = mergeParams();
     if (next === "all") p.delete("env");
     else p.set("env", serializeEnvQueryValue(next));
+    p.delete("viewEnv");
+    resetPageParam(p);
     pushWithParams(p);
   }
 
@@ -253,6 +233,59 @@ export function FeedbackDashboard(props: {
     const q = searchDraft.trim();
     if (q) p.set("q", q);
     else p.delete("q");
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applyUserSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const p = mergeParams();
+    const user = userSearchDraft.trim();
+    if (user) p.set("user", user);
+    else p.delete("user");
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applyViewEnvFilter(next: string) {
+    const p = mergeParams();
+    if (!next || next === "all") p.delete("viewEnv");
+    else p.set("viewEnv", next);
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applyPromptQualityFilter(next: PromptQualityFilter) {
+    const p = mergeParams();
+    if (next === "all") p.delete("rating");
+    else p.set("rating", next);
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applyQaOutcomeFilter(next: FeedbackQaOutcomeFilter) {
+    const p = mergeParams();
+    if (next === "all") p.delete("outcome");
+    else p.set("outcome", next);
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applyWriterHelpfulFilter(next: FeedbackWriterHelpfulFilter) {
+    const p = mergeParams();
+    if (next === "all") p.delete("helpful");
+    else p.set("helpful", next);
+    resetPageParam(p);
+    pushWithParams(p);
+  }
+
+  function applySort(nextField: SortField, nextDirection: SortDirection) {
+    const p = mergeParams();
+    if (nextField === "createdAt") p.delete("sort");
+    else p.set("sort", nextField);
+    if (nextDirection === "desc") p.delete("order");
+    else p.set("order", nextDirection);
+    resetPageParam(p);
     pushWithParams(p);
   }
 
@@ -423,6 +456,9 @@ export function FeedbackDashboard(props: {
       "datetime",
       "task_key",
       "prompt_quality_rating",
+      "is_positive",
+      "writer_helpful",
+      "rejection_reason",
       "score",
       "feedback provided",
       "model note",
@@ -437,7 +473,10 @@ export function FeedbackDashboard(props: {
           row.envKey ?? "",
           row.createdAt,
           row.taskKey ?? "",
-          promptQualityRatingExportLabel(row.promptQualityRating),
+          row.promptQualityRatingDisplay ?? "",
+          feedbackIsPositiveExportLabel(row.isPositive),
+          feedbackWriterHelpfulExportLabel(row.writerHelpful),
+          row.rejectionReasonLabel ?? "",
           row.score ?? "NOT_ANALYZED",
           row.body,
           row.rationale ?? "",
@@ -472,7 +511,10 @@ export function FeedbackDashboard(props: {
             <td>${toHtml(row.envKey ?? "")}</td>
             <td>${toHtml(row.createdAt)}</td>
             <td>${toHtml(row.taskKey ?? "")}</td>
-            <td>${toHtml(promptQualityRatingExportLabel(row.promptQualityRating))}</td>
+            <td>${toHtml(row.promptQualityRatingDisplay ?? "")}</td>
+            <td>${toHtml(feedbackIsPositiveExportLabel(row.isPositive))}</td>
+            <td>${toHtml(feedbackWriterHelpfulExportLabel(row.writerHelpful))}</td>
+            <td>${toHtml(row.rejectionReasonLabel ?? "")}</td>
             <td>${toHtml(row.score ?? "NOT_ANALYZED")}</td>
             <td>${toHtml(row.body)}</td>
             <td>${toHtml(row.rationale ?? "")}</td>
@@ -521,6 +563,9 @@ export function FeedbackDashboard(props: {
           <th>datetime</th>
           <th>task_key</th>
           <th>prompt_quality_rating</th>
+          <th>is_positive</th>
+          <th>writer_helpful</th>
+          <th>rejection_reason</th>
           <th>score</th>
           <th>feedback provided</th>
           <th>model note</th>
@@ -712,7 +757,14 @@ export function FeedbackDashboard(props: {
             </svg>
           </button>
           {viewFiltersOpen ? (
-            <div className="mt-3 flex flex-wrap items-end gap-3">
+            <div className="mt-3 space-y-3">
+              <p className="text-xs text-zinc-600">
+                <strong className="font-medium text-zinc-500">is_positive</strong> matches the CSV /
+                Fleet column (reviewer approved the iteration when true).{" "}
+                <strong className="font-medium text-zinc-500">Quality rating</strong> is Fleet
+                top/bottom 10%.
+              </p>
+              <div className="flex flex-wrap items-end gap-3">
               <form onSubmit={applySearch} className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>Feedback text</span>
                 <input
@@ -729,12 +781,12 @@ export function FeedbackDashboard(props: {
               <label className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>Environment (narrow)</span>
                 <select
-                  value={selectedViewEnvFilter}
-                  onChange={(e) => setSelectedViewEnvFilter(e.target.value)}
+                  value={props.viewEnvFilter}
+                  onChange={(e) => applyViewEnvFilter(e.target.value)}
                   className="w-56 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
                 >
                   <option value="all">All in URL scope</option>
-                  {viewEnvOptions.map((env) => (
+                  {props.viewEnvOptions.map((env) => (
                     <option key={env} value={env}>
                       {env}
                     </option>
@@ -742,37 +794,75 @@ export function FeedbackDashboard(props: {
                 </select>
               </label>
               <label className="flex items-center gap-2 text-sm text-zinc-500">
-                <span>Prompt rating</span>
+                <span>Quality rating</span>
                 <select
-                  value={promptQualityFilter}
+                  value={props.promptQualityFilter}
                   onChange={(e) =>
-                    setPromptQualityFilter(e.target.value as PromptQualityFilter)
+                    applyPromptQualityFilter(e.target.value as PromptQualityFilter)
                   }
                   className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
+                  title="Fleet reviewer prompt quality percentile (top/bottom 10%)"
                 >
                   <option value="all">All</option>
+                  <option value="rated">Any rated</option>
                   <option value="top_10">Top 10%</option>
                   <option value="bottom_10">Bottom 10%</option>
-                  <option value="rated">Any rated</option>
                   <option value="unrated">Not rated</option>
                 </select>
               </label>
               <label className="flex items-center gap-2 text-sm text-zinc-500">
+                <span>Writer helpful</span>
+                <select
+                  value={props.writerHelpfulFilter}
+                  onChange={(e) =>
+                    applyWriterHelpfulFilter(e.target.value as FeedbackWriterHelpfulFilter)
+                  }
+                  className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
+                  title="Whether the task writer rated this QA feedback helpful"
+                >
+                  <option value="all">All</option>
+                  <option value="rated">Any rated</option>
+                  <option value="helpful">Helpful</option>
+                  <option value="not_helpful">Not helpful</option>
+                  <option value="unrated">Not rated</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-zinc-500">
+                <span>is_positive</span>
+                <select
+                  value={props.qaOutcomeFilter}
+                  onChange={(e) =>
+                    applyQaOutcomeFilter(e.target.value as FeedbackQaOutcomeFilter)
+                  }
+                  className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
+                  title="Filter by CSV is_positive (Fleet is_positive_feedback)"
+                >
+                  <option value="all">All</option>
+                  <option value="classified">Classified only</option>
+                  <option value="approved">true</option>
+                  <option value="rejected">false</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+              </label>
+              <form onSubmit={applyUserSearch} className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>User</span>
                 <input
                   type="search"
                   list="feedback-user-options"
-                  value={selectedUserFilter}
-                  onChange={(e) => setSelectedUserFilter(e.target.value)}
+                  value={userSearchDraft}
+                  onChange={(e) => setUserSearchDraft(e.target.value)}
                   placeholder="Select or search user…"
                   className="w-56 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
                 />
+                <button className="rounded-lg border border-zinc-600 px-2.5 py-1.5 text-xs text-zinc-300">
+                  Filter
+                </button>
                 <datalist id="feedback-user-options">
-                  {userOptions.map((user) => (
+                  {props.userOptions.map((user) => (
                     <option key={user} value={user} />
                   ))}
                 </datalist>
-              </label>
+              </form>
               <label className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-300">
                 <input
                   type="checkbox"
@@ -785,8 +875,10 @@ export function FeedbackDashboard(props: {
               <label className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>Sort by</span>
                 <select
-                  value={sortField}
-                  onChange={(e) => setSortField(e.target.value as SortField)}
+                  value={props.sortField}
+                  onChange={(e) =>
+                    applySort(e.target.value as SortField, props.sortDirection)
+                  }
                   className="w-40 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
                 >
                   <option value="createdAt">Created date</option>
@@ -796,8 +888,10 @@ export function FeedbackDashboard(props: {
               <label className="flex items-center gap-2 text-sm text-zinc-500">
                 <span>Order</span>
                 <select
-                  value={sortDirection}
-                  onChange={(e) => setSortDirection(e.target.value as SortDirection)}
+                  value={props.sortDirection}
+                  onChange={(e) =>
+                    applySort(props.sortField, e.target.value as SortDirection)
+                  }
                   className="w-36 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-200"
                 >
                   <option value="desc">Descending</option>
@@ -808,16 +902,19 @@ export function FeedbackDashboard(props: {
                 type="button"
                 onClick={exportCurrentResultsToCsv}
                 className="rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-200"
+                title="Exports the current page of results"
               >
-                Export CSV
+                Export CSV (page)
               </button>
               <button
                 type="button"
                 onClick={exportCurrentResultsToPdfReport}
                 className="rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-200"
+                title="Exports the current page of results"
               >
-                Export PDF report
+                Export PDF (page)
               </button>
+              </div>
             </div>
           ) : null}
         </div>
@@ -891,6 +988,23 @@ export function FeedbackDashboard(props: {
         {error ? <p className="mt-3 text-sm text-rose-300">{error}</p> : null}
       </section>
 
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <p className="text-sm text-zinc-500">
+          {props.totalFiltered === 0 ? (
+            "0 feedback rows in this scope"
+          ) : (
+            <>
+              Showing {(props.page - 1) * props.perPage + 1}–
+              {Math.min(props.page * props.perPage, props.totalFiltered)} of{" "}
+              {props.totalFiltered}
+              {pendingCount > 0 ? (
+                <span className="text-zinc-600"> · {pendingCount} pending in scope</span>
+              ) : null}
+            </>
+          )}
+        </p>
+      </div>
+
       <ul className="flex flex-col gap-4">
         {sortedRows.length === 0 ? (
           <li className="rounded-xl border border-zinc-800 py-10 text-center text-zinc-500">
@@ -913,8 +1027,18 @@ export function FeedbackDashboard(props: {
                         <span className={`rounded-full border px-3 py-0.5 text-xs uppercase ${scoreClass(r.score)}`}>
                           {scoreLabel(r.score)}
                         </span>
-                        {r.promptQualityRating ? (
-                          <FeedbackPromptQualityRatingPill rating={r.promptQualityRating} />
+                        {r.promptQualityRating || r.promptQualityRatingDisplay ? (
+                          <FeedbackPromptQualityRatingPill
+                            rating={r.promptQualityRating}
+                            displayLabel={r.promptQualityRatingDisplay}
+                          />
+                        ) : null}
+                        <FeedbackIsPositivePill
+                          value={r.isPositive}
+                          qaOutcome={r.qaOutcome}
+                        />
+                        {r.writerHelpful ? (
+                          <FeedbackWriterHelpfulPill rating={r.writerHelpful} />
                         ) : null}
                         <span className="text-xs text-zinc-300">
                           Author · {getAuthorLabel(r)}
@@ -948,6 +1072,11 @@ export function FeedbackDashboard(props: {
                     <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-black/30 px-4 py-3 text-[13px] text-zinc-200">
                       {r.body}
                     </pre>
+                    {r.rejectionReasonLabel ? (
+                      <p className="mt-2 text-xs text-rose-300/85">
+                        Rejection reason: {r.rejectionReasonLabel}
+                      </p>
+                    ) : null}
                     {r.rationale ? (
                       <p className="mt-3 border-l-2 border-amber-800/60 pl-4 text-sm text-zinc-400">
                         <span className="font-medium text-zinc-300">Model note: </span>
@@ -971,8 +1100,15 @@ export function FeedbackDashboard(props: {
                   <span className={`rounded-full border px-3 py-0.5 text-xs uppercase ${scoreClass(r.score)}`}>
                     {scoreLabel(r.score)}
                   </span>
-                  {r.promptQualityRating ? (
-                    <FeedbackPromptQualityRatingPill rating={r.promptQualityRating} />
+                  {r.promptQualityRating || r.promptQualityRatingDisplay ? (
+                    <FeedbackPromptQualityRatingPill
+                      rating={r.promptQualityRating}
+                      displayLabel={r.promptQualityRatingDisplay}
+                    />
+                  ) : null}
+                  <FeedbackIsPositivePill value={r.isPositive} qaOutcome={r.qaOutcome} />
+                  {r.writerHelpful ? (
+                    <FeedbackWriterHelpfulPill rating={r.writerHelpful} />
                   ) : null}
                   <span className="text-xs text-zinc-300">
                     Author · {getAuthorLabel(r)}
@@ -1006,6 +1142,11 @@ export function FeedbackDashboard(props: {
               <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-black/30 px-4 py-3 text-[13px] text-zinc-200">
                 {r.body}
               </pre>
+              {r.rejectionReasonLabel ? (
+                <p className="mt-2 text-xs text-rose-300/85">
+                  Rejection reason: {r.rejectionReasonLabel}
+                </p>
+              ) : null}
               {r.rationale ? (
                 <p className="mt-3 border-l-2 border-amber-800/60 pl-4 text-sm text-zinc-400">
                   <span className="font-medium text-zinc-300">Model note: </span>
@@ -1020,6 +1161,33 @@ export function FeedbackDashboard(props: {
           ))
         )}
       </ul>
+
+      {props.totalPages > 1 ? (
+        <nav
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-4"
+          aria-label="Feedback pagination"
+        >
+          <button
+            type="button"
+            disabled={props.page <= 1}
+            onClick={() => applyPage(props.page - 1)}
+            className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-300 transition hover:border-violet-700/70 hover:text-violet-100 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            Previous
+          </button>
+          <span className="text-sm tabular-nums text-zinc-500">
+            Page {props.page} of {props.totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={props.page >= props.totalPages}
+            onClick={() => applyPage(props.page + 1)}
+            className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-300 transition hover:border-violet-700/70 hover:text-violet-100 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            Next
+          </button>
+        </nav>
+      ) : null}
     </div>
   );
 }

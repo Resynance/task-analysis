@@ -26,14 +26,18 @@ import {
   buildPodMemberJoinLookup,
   enrichPodMemberCardsWithJoinDates,
 } from "@/lib/mentorship-pod-member-join";
+import { resolveFleetCookieForRequest } from "@/lib/fleet-session-api";
 import { buildMentorshipPodFleetSyncMembers } from "@/lib/mentorship-pod-fleet-sync";
+import {
+  loadMentorshipNameByUserId,
+} from "@/lib/mentorship-fleet-display-names";
+import { getMentorshipSettings } from "@/lib/mentorship-settings";
 import { prisma } from "@/lib/prisma";
 import {
-  buildEnrichedUserDisplayNames,
   buildUserDirectory,
   getDisplayNameForUserKey,
 } from "@/lib/users-directory";
-import { loadUserDisplayNames, loadUserLookupProfiles } from "@/lib/users-lookup";
+import { loadUserLookupProfiles } from "@/lib/users-lookup";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -79,10 +83,21 @@ export default async function MentorshipPodPage({
 
   if (!pod) notFound();
 
-  const nameByUserId = await buildEnrichedUserDisplayNames(
-    prisma,
-    loadUserDisplayNames(),
-  );
+  const mentorshipSettings = await getMentorshipSettings(prisma);
+  let fleetCookie: string | null = null;
+  if (mentorshipSettings.autoResolveFleetDisplayNames) {
+    try {
+      fleetCookie = await resolveFleetCookieForRequest();
+    } catch {
+      fleetCookie = null;
+    }
+  }
+
+  const memberUserKeys = pod.members.map((member) => member.userKey);
+  const nameByUserId = await loadMentorshipNameByUserId(prisma, {
+    userKeys: memberUserKeys,
+    cookie: fleetCookie,
+  });
   const directory = await buildUserDirectory(prisma, nameByUserId);
 
   const mentees = pod.members.filter((m) => m.role === PodMemberRole.MENTEE);

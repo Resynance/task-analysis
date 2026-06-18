@@ -70,6 +70,8 @@ export async function fetchOffboardingUserRecentTasksForFeedbackAnalysis(input: 
   email?: string | null;
   relevantTaskIds?: string[];
   maxTasks?: number;
+  /** When true, include staging/bugged/etc. tasks — not just production lifecycle. */
+  anyLifecycle?: boolean;
 }): Promise<{
   tasks: FleetRecentTaskSummary[];
   flaggedTaskCount: number;
@@ -82,7 +84,9 @@ export async function fetchOffboardingUserRecentTasksForFeedbackAnalysis(input: 
 
   const flagged =
     refs.length > 0 ? await fetchEvalTasksWithHistoryByRefs(opts, refs) : [];
-  const standard = await fetchRecentEvalTasksWithHistory(opts, input.userId, maxTasks);
+  const standard = await fetchRecentEvalTasksWithHistory(opts, input.userId, maxTasks, {
+    anyLifecycle: input.anyLifecycle === true,
+  });
   const tasks = mergeRecentTasksPrioritizingFlagged(flagged, standard, maxTasks);
 
   return {

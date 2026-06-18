@@ -42,6 +42,9 @@ export const SLACK_MEMBER_ID_RE = /^[UW][A-Z0-9]{6,}$/i;
 /** Slack user mention with optional display label: `<@U123|Ada>`. */
 export const SLACK_USER_MENTION_WITH_LABEL_RE = /<@(U[A-Z0-9]+)\|([^>]+)>/gi;
 
+/** Slack user mention with optional embedded label: `<@U123>` or `<@U123|Ada>`. */
+export const SLACK_USER_MENTION_RE = /<@(U[A-Z0-9]+)(?:\|([^>]+))?>/gi;
+
 export function composeSlackUserLabel(input: {
   userId: string;
   realName?: string | null;
@@ -68,7 +71,7 @@ export function slackLabelIsUnresolvedId(label: string, userId: string): boolean
   return normalizedLabel === normalizedId || normalizedLabel === `@${normalizedId}`;
 }
 
-function mergeSlackUserLabel(
+export function mergeSlackUserLabel(
   map: Map<string, string>,
   userId: string,
   label: string | null | undefined,
@@ -90,6 +93,100 @@ export function extractSlackMentionLabelsFromText(text: string): Map<string, str
     const id = match[1]?.trim().toUpperCase();
     const label = match[2]?.trim();
     if (id && label) map.set(id, label);
+  }
+  return map;
+}
+
+/** Every Slack user id mentioned in text, with or without an embedded display label. */
+export function extractSlackUserIdsFromText(text: string): string[] {
+  if (!text.includes("<@")) return [];
+  const ids = new Set<string>();
+  const re = new RegExp(SLACK_USER_MENTION_RE.source, "gi");
+  for (const match of text.matchAll(re)) {
+    const id = match[1]?.trim().toUpperCase();
+    if (id) ids.add(id);
+  }
+  return [...ids];
+}
+
+export type SlackUserArchiveProfile = {
+  username: string | null;
+  realName: string | null;
+  displayName: string | null;
+  profileName: string | null;
+  email: string | null;
+};
+
+const SLACK_USER_PROFILES_BY_ID_SQL = `
+SELECT
+  u.ID AS user_id,
+  u.USERNAME AS username,
+  json_extract(CAST(u.DATA AS TEXT), '$.profile.real_name') AS real_name,
+  json_extract(CAST(u.DATA AS TEXT), '$.profile.display_name') AS display_name,
+  json_extract(CAST(u.DATA AS TEXT), '$.profile.name') AS profile_name,
+  json_extract(CAST(u.DATA AS TEXT), '$.profile.email') AS email
+FROM S_USER u
+INNER JOIN (
+  SELECT ID AS user_id, MAX(CHUNK_ID) AS mx
+  FROM S_USER
+  GROUP BY ID
+) lu ON u.ID = lu.user_id AND u.CHUNK_ID = lu.mx
+WHERE u.ID IN (__PLACEHOLDERS__)
+`;
+
+/** Resolve Slack archive profile fields for specific user ids from S_USER. */
+export function lookupSlackUserProfilesForSlackUsers(
+  db: SqliteQuery,
+  userIds: string[],
+): Map<string, SlackUserArchiveProfile> {
+  const map = new Map<string, SlackUserArchiveProfile>();
+  const normalized = [
+    ...new Set(userIds.map((id) => id.trim().toUpperCase()).filter(Boolean)),
+  ];
+  if (normalized.length === 0) return map;
+
+  const placeholders = normalized.map(() => "?").join(", ");
+  const sql = SLACK_USER_PROFILES_BY_ID_SQL.replace("__PLACEHOLDERS__", placeholders);
+  const rows = db.prepare(sql).all(...normalized) as Array<{
+    user_id: string;
+    username: string | null;
+    real_name: string | null;
+    display_name: string | null;
+    profile_name: string | null;
+    email: string | null;
+  }>;
+
+  for (const row of rows) {
+    const id = row.user_id.trim().toUpperCase();
+    map.set(id, {
+      username: row.username?.trim() || null,
+      realName: row.real_name?.trim() || null,
+      displayName: row.display_name?.trim() || null,
+      profileName: row.profile_name?.trim() || null,
+      email: row.email?.trim().toLowerCase() || null,
+    });
+  }
+
+  return map;
+}
+
+/** Resolve display labels for specific Slack user ids from S_USER (username, names). */
+export function lookupSlackUserLabelsForSlackUsers(
+  db: SqliteQuery,
+  userIds: string[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [id, profile] of lookupSlackUserProfilesForSlackUsers(db, userIds)) {
+    const label = composeSlackUserLabel({
+      userId: id,
+      realName: profile.realName,
+      displayName: profile.displayName,
+      profileName: profile.profileName,
+      username: profile.username,
+    });
+    if (label && !slackLabelIsUnresolvedId(label, id)) {
+      map.set(id, label);
+    }
   }
   return map;
 }
@@ -149,6 +246,7 @@ export function loadSlackUserDisplayNamesEnriched(
   for (const row of rows) {
     const id = row.user_id.trim().toUpperCase();
     seenUserIds.add(id);
+    const profileUsername = row.profile_name?.trim() || null;
     mergeSlackUserLabel(
       map,
       id,
@@ -157,9 +255,13 @@ export function loadSlackUserDisplayNamesEnriched(
         realName: row.real_name,
         displayName: row.display_name,
         profileName: row.profile_name,
+        username: profileUsername,
       }),
     );
     if (row.text) {
+      for (const mentionId of extractSlackUserIdsFromText(row.text)) {
+        seenUserIds.add(mentionId);
+      }
       for (const [mentionId, mentionLabel] of extractSlackMentionLabelsFromText(row.text)) {
         seenUserIds.add(mentionId);
         mergeSlackUserLabel(map, mentionId, mentionLabel);
@@ -167,7 +269,17 @@ export function loadSlackUserDisplayNamesEnriched(
     }
   }
 
-  const unresolvedIds = [...seenUserIds].filter((id) => {
+  let unresolvedIds = [...seenUserIds].filter((id) => {
+    const label = map.get(id);
+    return !label || slackLabelIsUnresolvedId(label, id);
+  });
+
+  const profileLabels = lookupSlackUserLabelsForSlackUsers(db, unresolvedIds);
+  for (const [id, label] of profileLabels) {
+    map.set(id, label);
+  }
+
+  unresolvedIds = unresolvedIds.filter((id) => {
     const label = map.get(id);
     return !label || slackLabelIsUnresolvedId(label, id);
   });
@@ -180,6 +292,26 @@ export function loadSlackUserDisplayNamesEnriched(
   return map;
 }
 
+/** Replace every `<@U123>` / `<@U123|Name>` token in free-form Slack message text. */
+export function replaceSlackUserMentionsInText(
+  text: string,
+  slackDisplayNames?: Map<string, string>,
+): string {
+  if (!text.includes("<@")) return text;
+  return text.replace(
+    new RegExp(SLACK_USER_MENTION_RE.source, "gi"),
+    (match, userId: string, embeddedLabel?: string) => {
+      if (embeddedLabel?.trim()) return embeddedLabel.trim();
+      if (slackDisplayNames) {
+        const id = userId.trim().toUpperCase();
+        const label = slackDisplayNames.get(id);
+        if (label && !slackLabelIsUnresolvedId(label, id)) return label;
+      }
+      return match;
+    },
+  );
+}
+
 /** Resolve a stored reporter field that may be a Slack id or mention token. */
 export function resolveSlackUserReference(
   value: string,
@@ -187,6 +319,9 @@ export function resolveSlackUserReference(
 ): string {
   const trimmed = value.trim();
   if (!trimmed) return trimmed;
+  if (trimmed.includes("<@")) {
+    return replaceSlackUserMentionsInText(trimmed, slackDisplayNames);
+  }
 
   const mentionWithLabel = trimmed.match(/^<@(U[A-Z0-9]+)\|([^>]+)>$/i);
   if (mentionWithLabel?.[2]?.trim()) return mentionWithLabel[2].trim();

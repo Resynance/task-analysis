@@ -72,6 +72,8 @@ export async function POST(req: Request) {
       );
     }
 
+    const cookie = await resolveFleetCookieForRequest().catch(() => null);
+
     const result = await importSeniorReviewFlagPersonToOffboarding(prisma, {
       snapshot,
       roster: parsed.data.roster ?? "task_writers",
@@ -79,6 +81,7 @@ export async function POST(req: Request) {
       email: parsed.data.email ?? null,
       statuses: parsed.data.statuses,
       roleLabel: parsed.data.roleLabel,
+      cookie,
     });
 
     if (result.kind === "no_creator_identity") {
@@ -90,7 +93,8 @@ export async function POST(req: Request) {
     if (result.kind === "not_in_users_json") {
       return NextResponse.json(
         {
-          error: "Author not found in users.json — cannot add to offboarding review.",
+          error:
+            "Author not found in users.json or Fleet — cannot add to offboarding review.",
           result,
         },
         { status: 404 },

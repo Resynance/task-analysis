@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  attachFleetFeedbackCountsToFlaggers,
+  collectSeniorReviewFlagFlaggers,
   collectSeniorReviewFlagTaskIdsForPerson,
   collectSeniorReviewFlagWriters,
+  feedbackCountForSeniorReviewPerson,
   isSeniorReviewFlagTryoutsTask,
   normalizeSeniorReviewFlagRow,
   normalizeSeniorReviewFlagsSnapshot,
   seniorReviewFlagReasonLabel,
+  seniorReviewFlaggerFlagRatePercent,
+  sortSeniorReviewFlagFlaggers,
 } from "@/lib/senior-review-flags-shared";
 import type { SeniorReviewFlagsSnapshot } from "@/lib/senior-review-flags-types";
 
@@ -228,6 +233,8 @@ function makeFlag(input: {
   status: "pending" | "confirmed" | "dismissed";
   creatorId?: string;
   creatorEmail?: string;
+  flaggerId?: string;
+  flaggerEmail?: string;
   reason?: string;
   reasonLabel?: string;
 }) {
@@ -246,7 +253,11 @@ function makeFlag(input: {
     resolutionNote: null,
     createdAtIso: "2026-06-01T00:00:00.000Z",
     resolvedAtIso: null,
-    flagger: { id: "qa-1", fullName: "QA", email: "qa@example.com" },
+    flagger: {
+      id: input.flaggerId ?? "qa-1",
+      fullName: "QA",
+      email: input.flaggerEmail ?? "qa@example.com",
+    },
     resolver: null,
     task: {
       id: `task-${input.id}`,
@@ -309,6 +320,139 @@ describe("collectSeniorReviewFlagWriters", () => {
     expect(writers[0]?.creatorId).toBe("u1");
     expect(writers[0]?.flagCount).toBe(2);
     expect(writers[0]?.relevantTaskIds).toEqual(["TASK-f1", "TASK-f3"]);
+  });
+});
+
+describe("collectSeniorReviewFlagFlaggers", () => {
+  it("aggregates flag counts by flagger across statuses", () => {
+    const snapshot = makeSnapshot({
+      pending: {
+        totalCount: 1,
+        flags: [makeFlag({ id: "f1", status: "pending", flaggerId: "qa-1" })],
+      },
+      confirmed: {
+        totalCount: 2,
+        flags: [
+          makeFlag({ id: "f2", status: "confirmed", flaggerId: "qa-1" }),
+          makeFlag({ id: "f3", status: "confirmed", flaggerId: "qa-2", flaggerEmail: "qa2@example.com" }),
+        ],
+      },
+    });
+
+    const flaggers = collectSeniorReviewFlagFlaggers(snapshot);
+    expect(flaggers).toHaveLength(2);
+    expect(flaggers[0]).toMatchObject({
+      flaggerId: "qa-1",
+      flagCount: 2,
+      pendingCount: 1,
+      confirmedCount: 1,
+      dismissedCount: 0,
+    });
+  });
+});
+
+describe("attachFleetFeedbackCountsToFlaggers", () => {
+  it("merges cached Fleet feedback counts by flagger id", () => {
+    const flaggers = collectSeniorReviewFlagFlaggers(
+      makeSnapshot({
+        pending: {
+          totalCount: 1,
+          flags: [makeFlag({ id: "f1", status: "pending", flaggerId: "qa-1" })],
+        },
+      }),
+    );
+    const merged = attachFleetFeedbackCountsToFlaggers(flaggers, {
+      "qa-1": { feedbackCount: 120, fetchedAtIso: "2026-06-01T00:00:00.000Z" },
+    });
+    expect(merged[0]?.feedbackCount).toBe(120);
+    expect(merged[0]?.feedbackFetchedAtIso).toBe("2026-06-01T00:00:00.000Z");
+    expect(merged[0]?.flagRatePercent).toBe(0.8);
+  });
+});
+
+describe("seniorReviewFlaggerFlagRatePercent", () => {
+  it("returns flags divided by feedback as a percentage", () => {
+    expect(seniorReviewFlaggerFlagRatePercent(15, 120)).toBe(12.5);
+    expect(seniorReviewFlaggerFlagRatePercent(1, 3)).toBe(33.3);
+  });
+
+  it("returns null when feedback is missing or zero", () => {
+    expect(seniorReviewFlaggerFlagRatePercent(5, null)).toBeNull();
+    expect(seniorReviewFlaggerFlagRatePercent(5, 0)).toBeNull();
+  });
+});
+
+describe("sortSeniorReviewFlagFlaggers", () => {
+  const rows = attachFleetFeedbackCountsToFlaggers(
+    [
+      {
+        flaggerId: "a",
+        fullName: "Alice",
+        email: "alice@example.com",
+        flagCount: 5,
+        pendingCount: 1,
+        confirmedCount: 3,
+        dismissedCount: 1,
+      },
+      {
+        flaggerId: "b",
+        fullName: "Bob",
+        email: "bob@example.com",
+        flagCount: 10,
+        pendingCount: 2,
+        confirmedCount: 6,
+        dismissedCount: 2,
+      },
+    ],
+    {
+      a: { feedbackCount: 100, fetchedAtIso: "2026-06-01T00:00:00.000Z" },
+      b: { feedbackCount: 50, fetchedAtIso: "2026-06-01T00:00:00.000Z" },
+    },
+  );
+
+  it("sorts by flag count descending by default", () => {
+    const sorted = sortSeniorReviewFlagFlaggers(rows, "flagCount", "desc");
+    expect(sorted.map((row) => row.fullName)).toEqual(["Bob", "Alice"]);
+  });
+
+  it("sorts by flagger name ascending", () => {
+    const sorted = sortSeniorReviewFlagFlaggers(rows, "flagger", "asc");
+    expect(sorted.map((row) => row.fullName)).toEqual(["Alice", "Bob"]);
+  });
+
+  it("sorts by flag rate and puts missing values last", () => {
+    const withMissing = attachFleetFeedbackCountsToFlaggers(
+      [
+        {
+          flaggerId: "c",
+          fullName: "Carol",
+          email: "carol@example.com",
+          flagCount: 1,
+          pendingCount: 1,
+          confirmedCount: 0,
+          dismissedCount: 0,
+        },
+        ...rows,
+      ],
+      {
+        a: { feedbackCount: 100, fetchedAtIso: "2026-06-01T00:00:00.000Z" },
+        b: { feedbackCount: 50, fetchedAtIso: "2026-06-01T00:00:00.000Z" },
+      },
+    );
+    const sorted = sortSeniorReviewFlagFlaggers(withMissing, "flagRatePercent", "desc");
+    expect(sorted[0]?.fullName).toBe("Bob");
+    expect(sorted.at(-1)?.fullName).toBe("Carol");
+  });
+});
+
+describe("feedbackCountForSeniorReviewPerson", () => {
+  it("looks up feedback count by Fleet user id", () => {
+    expect(
+      feedbackCountForSeniorReviewPerson(
+        { "id:qa-1": 42 },
+        { id: "qa-1", email: "qa@example.com" },
+      ),
+    ).toBe(42);
   });
 });
 
